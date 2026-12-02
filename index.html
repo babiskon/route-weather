@@ -28,7 +28,10 @@ main{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:16px;p
 .sum{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
 .sum .big{font-size:22px;font-weight:700;line-height:1.2}
 .sum .row{display:flex;flex-wrap:wrap;gap:6px 16px;color:var(--mute);font-size:14px;margin-top:6px}
-.alts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.altsh{font-size:13px;color:var(--mute);margin-top:12px}
+.altsh .info{height:auto;padding:0 4px;background:none;color:inherit;font-weight:400;font-size:14px}
+.hint{font-size:12px;color:var(--mute);margin-top:4px}
+.alts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .alts button{height:auto;padding:6px 10px;font-size:13px;font-weight:600;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
 .alts button.cur{border-color:var(--sign);box-shadow:inset 0 0 0 1px var(--sign)}
 .alts .s{display:block;font-weight:400;color:var(--mute);font-size:12px}
@@ -208,6 +211,7 @@ function evaluate(depMs){
     return {...p, at, w, a: w ? assess(w) : {lvl:0,tags:[]}};
   });
 }
+const SCORE_HELP = 'Βαθμός κινδύνου: +1 για κάθε σημείο που θέλει προσοχή, +4 για κάθε σημείο με σοβαρό κίνδυνο. Όσο μικρότερος, τόσο καλύτερα.';
 const score = rows => rows.reduce((s,r)=> s + (r.w ? [0,1,4][r.a.lvl] : 0), 0);
 
 function render(depMs){
@@ -231,8 +235,8 @@ function render(depMs){
       <div class="row"><span>${esc(S.a.name)} → ${esc(S.b.name)}</span><span>${Math.round(S.r.km)} km</span>
         <span>~${hrs}ω ${pad(mins)}λ</span><span>Άφιξη ${hhmm(last.at)}</span>
         ${temps.length?`<span>${Math.round(Math.min(...temps))}° έως ${Math.round(Math.max(...temps))}°</span>`:''}</div>
-      ${alts.length>1?`<div class="alts">${alts.map(a=>`<button type="button" data-t="${a.t}" class="${a.h===0?'cur':''}">
-        ${a.h===0?'Τώρα':(a.h>0?'+':'')+a.h+'ω'} · ${hhmm(new Date(a.t))}
+      ${alts.length>1?`<div class="altsh">Εναλλακτικές ώρες αναχώρησης <button type="button" class="info" aria-expanded="false" aria-label="Τι είναι ο βαθμός κινδύνου" title="${SCORE_HELP}">ⓘ</button></div><div class="hint" hidden>${SCORE_HELP}</div><div class="alts">${alts.map(a=>`<button type="button" data-t="${a.t}" class="${a.h===0?'cur':''}">
+        ${a.h===0?'Επιλογή':(a.h>0?'+':'')+a.h+'ω'} · ${hhmm(new Date(a.t))}
         <span class="s">${a.s===0?'χωρίς ειδοποιήσεις':'βαθμός κινδύνου '+a.s}${a.s===minS&&a.h!==0&&minS<alts.find(x=>x.h===0)?.s?' · καλύτερη':''}</span></button>`).join('')}</div>`:''}
     </div>
     <ol>${rows.map((r,i)=>{ const w=r.w;
@@ -260,6 +264,8 @@ function render(depMs){
 }
 
 $('out').addEventListener('click', e => {
+  const info = e.target.closest('.info'); if (info){ const h = info.parentElement.nextElementSibling;
+    h.hidden = !h.hidden; info.setAttribute('aria-expanded', String(!h.hidden)); return; }
   const b = e.target.closest('.alts button'); if (b){ $('dep').value = (d=>ymd(d)+'T'+hhmm(d))(new Date(+b.dataset.t)); render(+b.dataset.t); return; }
   const li = e.target.closest('li'); if (li){ const p = S.pts[+li.dataset.i]; map.setView([p.lat,p.lon], 11); markers.forEach(m=>m.closeTooltip()); markers[+li.dataset.i].openTooltip(); }
 });
