@@ -18,7 +18,12 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Commissioner,s
 header{background:var(--sign);color:var(--sign-ink);padding:20px max(4vw,14px) 22px}
 h1{margin:0 0 14px;font-size:clamp(24px,4vw,34px);line-height:1.1;font-weight:700}
 form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;max-width:1240px}
-label{display:grid;gap:4px;font-size:13px;opacity:.9}
+label{display:grid;gap:4px;font-size:13px;opacity:.9;position:relative}
+.sugg{position:absolute;top:100%;left:0;right:0;z-index:2000;margin:4px 0 0;padding:4px 0;list-style:none;background:#fff;color:#14181d;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25);max-height:280px;overflow:auto;font-size:15px}
+.sugg li{display:block;padding:8px 12px;cursor:pointer}
+.sugg li.on,.sugg li:hover{background:#e8eef6}
+.sugg small{color:#5b6672;margin-left:6px;font-size:12px}
+input::placeholder{color:#5b6672}
 input,select,button{font:inherit;font-size:16px;height:44px;border-radius:8px;border:0;padding:0 12px}
 input,select{background:#fff;color:#14181d}
 button{background:#ffd23f;color:#14181d;font-weight:700;cursor:pointer}
@@ -52,6 +57,8 @@ li:hover .body{border-color:var(--mute)}
 .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;color:#fff}
 .ok{background:var(--ok)}.warn{background:var(--warn);color:#14181d}.bad{background:var(--bad)}
+.flt{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 10px;font-size:13px;color:var(--mute);margin:0 0 6px}
+.flt button{height:auto;padding:6px 10px;font-size:13px;font-weight:600;background:var(--card);color:var(--ink);border:1px solid var(--line)}
 .msg{padding:14px 16px;border-radius:10px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
 .msg.err{color:var(--bad);border-color:var(--bad)}
 .note{font-size:12px;color:var(--mute);margin-top:14px}
@@ -62,7 +69,7 @@ li:hover .body{border-color:var(--mute)}
 <header>
   <h1>Καιρός στη διαδρομή</h1>
   <form id="f">
-    <label>Από<input id="from" required value="Αθήνα" autocomplete="off"></label>
+    <label>Από<input id="from" value="Αθήνα" placeholder="Η τοποθεσία μου" autocomplete="off"></label>
     <label>Προς<input id="to" required value="Πτολεμαΐδα" autocomplete="off"></label>
     <label>Αναχώρηση<input id="dep" type="datetime-local" required></label>
     <label>Σημείο κάθε<select id="step"><option value="20">20 km</option><option value="30" selected>30 km</option><option value="50">50 km</option></select></label>
@@ -88,10 +95,13 @@ const ymd = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const DAYS = ['Κυρ','Δευ','Τρι','Τετ','Πεμ','Παρ','Σαβ'];
 
 // ---------- defaults & memory ----------
-const tmr = new Date(); tmr.setDate(tmr.getDate()+1); tmr.setHours(8,0,0,0);
-$('dep').value = ymd(tmr)+'T08:00';
+// Αναχώρηση: προεπιλογή «τώρα»· μένει «τώρα» (ανανεώνεται στο submit) μέχρι να την αλλάξει ο χρήστης.
+const nowVal = () => { const d = new Date(); return ymd(d)+'T'+hhmm(d); };
+let depTouched = false;
+$('dep').value = nowVal();
+$('dep').addEventListener('input', () => { depTouched = true; });
 try { const s = JSON.parse(localStorage.getItem('kd') || '{}');
-  for (const k of ['from','to','step','slow']) if (s[k]) $(k).value = s[k]; } catch(e){}
+  for (const k of ['from','to','step','slow']) if (s[k] != null) $(k).value = s[k]; } catch(e){} // κενό «Από» = η θέση μου, κρατιέται
 
 // ---------- map ----------
 const map = L.map('map').setView([39.3, 22.5], 7);
@@ -151,6 +161,53 @@ async function geocode(q){
   const j = await getJSON('https://geocoding-api.open-meteo.com/v1/search?count=1&language=el&format=json&name='+encodeURIComponent(q));
   if (j.results && j.results[0]) return {lat:j.results[0].latitude, lon:j.results[0].longitude, name:j.results[0].name};
   throw new Error('Δεν βρέθηκε η τοποθεσία «'+q+'»');
+}
+
+// Προτάσεις καθώς πληκτρολογείς: Open-Meteo geocoding (η πολιτική του Nominatim απαγορεύει autocomplete).
+function autocomplete(inp){
+  const ul = document.createElement('ul'); ul.className = 'sugg'; ul.hidden = true; inp.after(ul);
+  let items = [], sel = -1, timer, seq = 0;
+  const close = () => { ul.hidden = true; sel = -1; };
+  const choose = it => { inp.value = it.name; inp._place = it; close(); };
+  const draw = () => { ul.innerHTML = items.map((it,i)=>`<li class="${i===sel?'on':''}" data-i="${i}">${esc(it.name)}<small>${esc(it.sub)}</small></li>`).join('');
+    ul.hidden = !items.length; };
+  inp.addEventListener('input', () => {
+    inp._place = null; clearTimeout(timer);
+    const q = inp.value.trim(); if (q.length < 3){ items = []; close(); return; }
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      try {
+        const j = await getJSON('https://geocoding-api.open-meteo.com/v1/search?count=10&language=el&format=json&name='+encodeURIComponent(q));
+        if (my !== seq || document.activeElement !== inp) return; // ο χρήστης έφυγε από το πεδίο
+        const rs = (j.results || []).sort((a,b) => (b.country_code==='GR') - (a.country_code==='GR')).slice(0,6);
+        items = rs.map(r => ({lat:r.latitude, lon:r.longitude, name:r.name,
+          sub:[r.admin1, r.country_code!=='GR' ? r.country : null].filter(Boolean).join(', ')}));
+        sel = -1; draw();
+      } catch(e){}
+    }, 300);
+  });
+  inp.addEventListener('keydown', e => {
+    if (ul.hidden) return;
+    if (e.key==='ArrowDown' || e.key==='ArrowUp'){ e.preventDefault(); sel = (sel + (e.key==='ArrowDown'?1:-1) + items.length) % items.length; draw(); }
+    else if (e.key==='Enter' && sel >= 0){ e.preventDefault(); choose(items[sel]); }
+    else if (e.key==='Enter' || e.key==='Escape') close();
+  });
+  ul.addEventListener('pointerdown', e => { const li = e.target.closest('li'); if (li){ e.preventDefault(); choose(items[+li.dataset.i]); } });
+  inp.addEventListener('blur', () => setTimeout(close, 150));
+}
+autocomplete($('from')); autocomplete($('to'));
+
+// Αν διαλέχτηκε πρόταση, χρησιμοποίησε τις συντεταγμένες της· αλλιώς geocode του κειμένου.
+const place = inp => inp._place && inp._place.name === inp.value.trim() ? Promise.resolve(inp._place) : geocode(inp.value.trim());
+
+function myLocation(){
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Ο browser δεν δίνει τοποθεσία· γράψε αφετηρία.'));
+    navigator.geolocation.getCurrentPosition(
+      p => res({lat:p.coords.latitude, lon:p.coords.longitude, name:'Η θέση μου'}),
+      e => rej(new Error(e.code === 1 ? 'Δεν δόθηκε άδεια για την τοποθεσία· γράψε αφετηρία.' : 'Δεν βρέθηκε η τοποθεσία σου· γράψε αφετηρία.')),
+      {timeout:15000, maximumAge:300000});
+  });
 }
 
 async function route(a, b){
@@ -219,6 +276,7 @@ function render(depMs){
   const rows = evaluate(depMs), last = rows[rows.length-1];
   const temps = rows.filter(r=>r.w).map(r=>r.w.temp);
   const nb = rows.filter(r=>r.a.lvl===2).length, nw = rows.filter(r=>r.a.lvl===1).length;
+  const risky = nb + nw, filt = risky > 0 && !S.showAll; // προεπιλογή: μόνο σημεία με ειδοποίηση (ο χάρτης δείχνει όλα)
   const worst = rows.reduce((m,r)=> r.a.lvl > (m?m.a.lvl:-1) ? r : m, null);
   const durMin = Math.round(S.r.sec*(1+S.slow)/60), hrs = Math.floor(durMin/60), mins = durMin%60;
   const verdict = nb ? (nb===1 ? '1 σημείο με σοβαρό κίνδυνο' : `${nb} σημεία με σοβαρό κίνδυνο`)
@@ -226,7 +284,8 @@ function render(depMs){
 
   // alternatives
   const alts = [-4,-2,0,2,4,6].map(h => { const t = depMs + h*3600e3; const rs = evaluate(t);
-    return {h, t, s:score(rs), miss: rs.some(r=>!r.w)}; }).filter(a=>!a.miss);
+    return {h, t, s:score(rs), miss: rs.some(r=>!r.w)}; })
+    .filter(a => !a.miss && (a.h === 0 || a.t >= Date.now() - 60e3)); // όχι αναχωρήσεις στο παρελθόν
   const minS = Math.min(...alts.map(a=>a.s));
 
   $('out').innerHTML = `
@@ -239,7 +298,10 @@ function render(depMs){
         ${a.h===0?'Επιλογή':(a.h>0?'+':'')+a.h+'ω'} · ${hhmm(new Date(a.t))}
         <span class="s">${a.s===0?'χωρίς ειδοποιήσεις':'βαθμός κινδύνου '+a.s}${a.s===minS&&a.h!==0&&minS<alts.find(x=>x.h===0)?.s?' · καλύτερη':''}</span></button>`).join('')}</div>`:''}
     </div>
+    ${risky && risky < rows.length ? `<div class="flt"><span>${filt ? `Εμφανίζονται μόνο τα σημεία με ειδοποίηση (${risky} από ${rows.length})` : `Όλα τα σημεία (${rows.length})`}</span>
+      <button type="button" class="tog">${filt ? 'Εμφάνιση όλων' : 'Μόνο με ειδοποίηση'}</button></div>` : ''}
     <ol>${rows.map((r,i)=>{ const w=r.w;
+      if (filt && !r.a.lvl) return '';
       return `<li data-i="${i}">
         <div class="t">${hhmm(r.at)}<small>${DAYS[r.at.getDay()]} · ${Math.round(r.km)} km</small></div>
         <div><div class="dot" style="background:${LVC[r.a.lvl]}"></div></div>
@@ -264,9 +326,10 @@ function render(depMs){
 }
 
 $('out').addEventListener('click', e => {
+  if (e.target.closest('.tog')){ S.showAll = !S.showAll; render(S.cur); return; }
   const info = e.target.closest('.info'); if (info){ const h = info.parentElement.nextElementSibling;
     h.hidden = !h.hidden; info.setAttribute('aria-expanded', String(!h.hidden)); return; }
-  const b = e.target.closest('.alts button'); if (b){ $('dep').value = (d=>ymd(d)+'T'+hhmm(d))(new Date(+b.dataset.t)); render(+b.dataset.t); return; }
+  const b = e.target.closest('.alts button'); if (b){ depTouched = true; $('dep').value = (d=>ymd(d)+'T'+hhmm(d))(new Date(+b.dataset.t)); render(+b.dataset.t); return; }
   const li = e.target.closest('li'); if (li){ const p = S.pts[+li.dataset.i]; map.setView([p.lat,p.lon], 11); markers.forEach(m=>m.closeTooltip()); markers[+li.dataset.i].openTooltip(); }
 });
 
@@ -291,12 +354,13 @@ $('f').addEventListener('submit', async e => {
   const myRun = ++run, go = $('go');
   const v = {from:$('from').value.trim(), to:$('to').value.trim(), step:$('step').value, slow:$('slow').value};
   try { localStorage.setItem('kd', JSON.stringify(v)); } catch(e){}
+  if (!depTouched) $('dep').value = nowVal();
   const dep = new Date($('dep').value);
   const msg = t => $('out').innerHTML = `<div class="msg">${esc(t)}</div>`;
   go.disabled = true;
   try {
     msg('Εντοπισμός τοποθεσιών…');
-    const [a, b] = await Promise.all([geocode(v.from), geocode(v.to)]);
+    const [a, b] = await Promise.all([v.from ? place($('from')) : myLocation(), place($('to'))]);
     msg('Υπολογισμός διαδρομής…');
     const r = await route(a, b);
     const pts = sample(r, +v.step);
