@@ -1,18 +1,23 @@
+# Το public repo περιέχει ΜΟΝΟ τα αρχεία που χρειάζεται η εφαρμογή:
+# index.html, manifest.webmanifest, sw.js, icons/ (και αυτό το .gitignore).
+# Όλα τα υπόλοιπα μένουν μόνο τοπικά.
+
+# Project notes / AI context
+CLAUDE.md
+README.md
+.wolf/
+.claude/
+
+# Tools (π.χ. tools/make_icons.py που φτιάχνει τα icons/)
+tools/
+
+# Screenshots, test output, editor/OS files
+*.png
+!icons/*.png
+.playwright-mcp/
 .DS_Store
 node_modules/
 dist/
 .idea/
 .vscode/
 *.log
-.playwright-mcp/
-# OpenWolf — session state (machine-specific, changes every session)
-.wolf/memory.md
-.wolf/token-ledger.json
-.wolf/config.json
-.wolf/identity.md
-.wolf/cron-manifest.json
-.wolf/cron-state.json
-.wolf/designqc-report.json
-.wolf/suggestions.json
-.wolf/hooks/_session.json
-# Keep: cerebrum.md, buglog.json, anatomy.md, OPENWOLF.md, reframe-frameworks.md
