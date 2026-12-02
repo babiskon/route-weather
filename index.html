@@ -75,6 +75,8 @@ li:hover .body{border-color:var(--mute)}
 .note{font-size:12px;color:var(--mute);margin-top:14px}
 @media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}#map{position:relative;height:320px;min-height:0;order:-1}}
 </style>
+<!-- Στατιστικά χρήσης: GoatCounter (χωρίς cookies). Αγνοεί localhost. Events: track() πιο κάτω -->
+<script data-goatcounter="https://route-weather.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </head>
 <body>
 <header>
@@ -91,7 +93,7 @@ li:hover .body{border-color:var(--mute)}
 <main>
   <section>
     <div id="out"><div class="msg">Βάλε αφετηρία, προορισμό και ώρα αναχώρησης.</div></div>
-    <p class="note">Διαδρομή: OSRM · Καιρός: Open-Meteo · Τοπωνύμια &amp; χάρτης: OpenStreetMap. Οι χρόνοι είναι εκτίμηση· η ωριαία πρόγνωση είναι αξιόπιστη για 2–3 ημέρες.</p>
+    <p class="note">Διαδρομή: OSRM · Καιρός: Open-Meteo · Τοπωνύμια &amp; χάρτης: OpenStreetMap · Στατιστικά: GoatCounter (χωρίς cookies).Οι χρόνοι είναι εκτίμηση· η ωριαία πρόγνωση είναι αξιόπιστη για 2–3 ημέρες.</p>
   </section>
   <div id="map"></div>
 </main>
@@ -104,6 +106,8 @@ const pad = n => String(n).padStart(2,'0');
 const hhmm = d => pad(d.getHours())+':'+pad(d.getMinutes());
 const ymd = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const DAYS = ['Κυρ','Δευ','Τρι','Τετ','Πεμ','Παρ','Σαβ'];
+// GoatCounter event: μόνο το όνομα, ποτέ τοποθεσίες ή ώρες
+const track = name => { try { window.goatcounter?.count?.({path: name, title: name, event: true}); } catch(e){} };
 
 // ---------- defaults & memory ----------
 // Αναχώρηση: προεπιλογή «τώρα»· μένει «τώρα» (ανανεώνεται στο submit) μέχρι να την αλλάξει ο χρήστης.
@@ -344,7 +348,7 @@ $('out').addEventListener('click', e => {
   if (e.target.closest('.tog')){ S.showAll = !S.showAll; render(S.cur); return; }
   const info = e.target.closest('.info'); if (info){ const h = info.parentElement.nextElementSibling;
     h.hidden = !h.hidden; info.setAttribute('aria-expanded', String(!h.hidden)); return; }
-  const b = e.target.closest('.alts button'); if (b){ depTouched = true; $('dep').value = (d=>ymd(d)+'T'+hhmm(d))(new Date(+b.dataset.t)); render(+b.dataset.t); return; }
+  const b = e.target.closest('.alts button'); if (b){ track('alt-departure'); depTouched = true; $('dep').value = (d=>ymd(d)+'T'+hhmm(d))(new Date(+b.dataset.t)); render(+b.dataset.t); return; }
   const li = e.target.closest('li'); if (li){ const p = S.pts[+li.dataset.i]; map.setView([p.lat,p.lon], 11); markers.forEach(m=>m.closeTooltip()); markers[+li.dataset.i].openTooltip(); }
 });
 
@@ -373,31 +377,40 @@ $('f').addEventListener('submit', async e => {
   const dep = new Date($('dep').value);
   const msg = t => $('out').innerHTML = `<div class="msg">${esc(t)}</div>`;
   go.disabled = true;
+  let stage = 'places';
   try {
     msg('Εντοπισμός τοποθεσιών…');
+    if (!v.from) track('start-my-location');
     const [a, b] = await Promise.all([v.from ? place($('from')) : myLocation(), place($('to'))]);
     msg('Υπολογισμός διαδρομής…');
+    stage = 'route';
     const r = await route(a, b);
+    stage = 'weather';
     const pts = sample(r, +v.step);
     layer.clearLayers(); markers = [];
     const line = L.polyline(r.coords.map(c=>[c[1],c[0]]), {color:'#0b4f9c',weight:5,opacity:.85}).addTo(layer);
     map.fitBounds(line.getBounds(), {padding:[24,24]});
     const end = new Date(dep.getTime() + (r.sec*(1+ +v.slow) + 7*3600)*1000);
     const start = new Date(dep.getTime() - 5*3600e3);
-    if ((end - Date.now()) > 15.5*864e5) throw new Error('Η πρόγνωση φτάνει μέχρι ~16 ημέρες μπροστά.');
+    if ((end - Date.now()) > 15.5*864e5){ stage = 'too-far-ahead'; throw new Error('Η πρόγνωση φτάνει μέχρι ~16 ημέρες μπροστά.'); }
     msg('Λήψη πρόγνωσης για '+pts.length+' σημεία…');
     const wx = await weather(pts, start < new Date() ? new Date() : start, end);
     if (myRun !== run) return;
     S = {a, b, r, pts, wx, slow:+v.slow};
     render(dep.getTime());
     names(myRun);
+    track('route-ok');
   } catch(err){
+    track('route-fail-' + stage);
     $('out').innerHTML = `<div class="msg err">${esc(err.message || err)}</div>`;
   } finally { go.disabled = false; }
 });
 
 // PWA: service worker (εγκατάσταση στο κινητό, άνοιγμα χωρίς σύνδεση)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+// Χρήση: εγκατάσταση και ανοίγματα από την αρχική οθόνη (το async count.js έχει φορτώσει πριν το 'load')
+window.addEventListener('appinstalled', () => track('installed'));
+window.addEventListener('load', () => { if (matchMedia('(display-mode: standalone)').matches) track('open-installed'); });
 }
 </script>
 </body>
