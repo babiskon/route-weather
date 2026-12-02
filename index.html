@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Καιρός στη διαδρομή</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b4f9c">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Καιρός δρόμου">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -145,7 +150,11 @@ function hav(a, b){ const R=6371, r=Math.PI/180;
   const x=Math.sin(dLat/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin(dLon/2)**2;
   return 2*R*Math.asin(Math.sqrt(x)); }
 
-async function getJSON(url){ const r = await fetch(url); if (!r.ok) throw new Error('HTTP '+r.status+' από '+new URL(url).host); return r.json(); }
+async function getJSON(url){
+  let r;
+  try { r = await fetch(url); }
+  catch(e){ throw new Error('Δεν υπάρχει σύνδεση ή δεν απαντά το '+new URL(url).host+'. Έλεγξε τη σύνδεση και δοκίμασε ξανά.'); } // το navigator.onLine δεν είναι αξιόπιστο
+  if (!r.ok) throw new Error('HTTP '+r.status+' από '+new URL(url).host); return r.json(); }
 
 // Nominatim: max 1 αίτημα/δευτ. — όλες οι κλήσεις περνούν από εδώ, σειριακά.
 let nomQ = Promise.resolve(), nomLast = 0;
@@ -385,6 +394,9 @@ $('f').addEventListener('submit', async e => {
     $('out').innerHTML = `<div class="msg err">${esc(err.message || err)}</div>`;
   } finally { go.disabled = false; }
 });
+
+// PWA: service worker (εγκατάσταση στο κινητό, άνοιγμα χωρίς σύνδεση)
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
 </body>
