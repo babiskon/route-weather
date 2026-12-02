@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Καιρός στη διαδρομή</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{color-scheme:light dark;
+  --sign:#0b4f9c; --sign-ink:#fff;
+  --bg:light-dark(#f4f6f8,#121519); --card:light-dark(#fff,#1b2026); --ink:light-dark(#14181d,#e8ecf0);
+  --mute:light-dark(#5b6672,#9aa6b2); --line:light-dark(#dde3e8,#2b333c);
+  --ok:#1f9d55; --warn:#e8a300; --bad:#d62d20; --cold:#2a7de1}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Commissioner,system-ui,sans-serif}
+header{background:var(--sign);color:var(--sign-ink);padding:20px max(4vw,14px) 22px}
+h1{margin:0 0 14px;font-size:clamp(24px,4vw,34px);line-height:1.1;font-weight:700}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;max-width:1240px}
+label{display:grid;gap:4px;font-size:13px;opacity:.9}
+input,select,button{font:inherit;font-size:16px;height:44px;border-radius:8px;border:0;padding:0 12px}
+input,select{background:#fff;color:#14181d}
+button{background:#ffd23f;color:#14181d;font-weight:700;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:16px;padding:16px max(4vw,14px);max-width:1400px;margin:auto}
+#map{height:calc(100vh - 200px);min-height:420px;border-radius:12px;position:sticky;top:12px}
+.sum{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.sum .big{font-size:22px;font-weight:700;line-height:1.2}
+.sum .row{display:flex;flex-wrap:wrap;gap:6px 16px;color:var(--mute);font-size:14px;margin-top:6px}
+.alts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.alts button{height:auto;padding:6px 10px;font-size:13px;font-weight:600;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.alts button.cur{border-color:var(--sign);box-shadow:inset 0 0 0 1px var(--sign)}
+.alts .s{display:block;font-weight:400;color:var(--mute);font-size:12px}
+ol{list-style:none;margin:0;padding:0;position:relative}
+ol::before{content:"";position:absolute;left:69px;top:8px;bottom:8px;width:2px;background:var(--line)}
+li{display:grid;grid-template-columns:58px 22px minmax(0,1fr);gap:0 8px;padding:10px 0;cursor:pointer}
+li:hover .body{border-color:var(--mute)}
+.t{font-size:20px;font-weight:700;text-align:right;white-space:nowrap;line-height:1.2}
+.t small{display:block;font-size:12px;font-weight:400;color:var(--mute)}
+.dot{width:14px;height:14px;border-radius:50%;margin:5px auto 0;border:3px solid var(--bg);box-sizing:content-box;position:relative}
+.body{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.nm{font-weight:600}
+.tmp{font-size:22px;font-weight:700;white-space:nowrap}
+.cond{color:var(--mute);font-size:14px}
+.meta{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute);margin-top:4px}
+.meta span{white-space:nowrap}
+.tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;color:#fff}
+.ok{background:var(--ok)}.warn{background:var(--warn);color:#14181d}.bad{background:var(--bad)}
+.msg{padding:14px 16px;border-radius:10px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
+.msg.err{color:var(--bad);border-color:var(--bad)}
+.note{font-size:12px;color:var(--mute);margin-top:14px}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}#map{position:relative;height:320px;min-height:0;order:-1}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Καιρός στη διαδρομή</h1>
+  <form id="f">
+    <label>Από<input id="from" required value="Αθήνα" autocomplete="off"></label>
+    <label>Προς<input id="to" required value="Πτολεμαΐδα" autocomplete="off"></label>
+    <label>Αναχώρηση<input id="dep" type="datetime-local" required></label>
+    <label>Σημείο κάθε<select id="step"><option value="20">20 km</option><option value="30" selected>30 km</option><option value="50">50 km</option></select></label>
+    <label>Στάσεις / καθυστέρηση<select id="slow"><option value="0">καμία</option><option value="0.1" selected>+10%</option><option value="0.2">+20%</option><option value="0.3">+30%</option></select></label>
+    <button id="go">Υπολογισμός</button>
+  </form>
+</header>
+<main>
+  <section>
+    <div id="out"><div class="msg">Βάλε αφετηρία, προορισμό και ώρα αναχώρησης.</div></div>
+    <p class="note">Διαδρομή: OSRM · Καιρός: Open-Meteo · Τοπωνύμια &amp; χάρτης: OpenStreetMap. Οι χρόνοι είναι εκτίμηση· η ωριαία πρόγνωση είναι αξιόπιστη για 2–3 ημέρες.</p>
+  </section>
+  <div id="map"></div>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2,'0');
+const hhmm = d => pad(d.getHours())+':'+pad(d.getMinutes());
+const ymd = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const DAYS = ['Κυρ','Δευ','Τρι','Τετ','Πεμ','Παρ','Σαβ'];
+
+// ---------- defaults & memory ----------
+const tmr = new Date(); tmr.setDate(tmr.getDate()+1); tmr.setHours(8,0,0,0);
+$('dep').value = ymd(tmr)+'T08:00';
+try { const s = JSON.parse(localStorage.getItem('kd') || '{}');
+  for (const k of ['from','to','step','slow']) if (s[k]) $(k).value = s[k]; } catch(e){}
+
+// ---------- map ----------
+const map = L.map('map').setView([39.3, 22.5], 7);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18, attribution:'© OpenStreetMap'}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+let markers = [];
+
+// ---------- weather codes ----------
+const WMO = {0:'Αίθριος',1:'Κυρίως αίθριος',2:'Λίγα σύννεφα',3:'Συννεφιά',45:'Ομίχλη',48:'Παγωμένη ομίχλη',
+ 51:'Ασθενής ψιχάλα',53:'Ψιχάλα',55:'Πυκνή ψιχάλα',56:'Παγωμένη ψιχάλα',57:'Παγωμένη ψιχάλα',
+ 61:'Ασθενής βροχή',63:'Βροχή',65:'Ισχυρή βροχή',66:'Παγωμένη βροχή',67:'Ισχυρή παγωμένη βροχή',
+ 71:'Ασθενής χιονόπτωση',73:'Χιονόπτωση',75:'Ισχυρή χιονόπτωση',77:'Χιονόκοκκοι',
+ 80:'Ασθενείς μπόρες',81:'Μπόρες',82:'Ισχυρές μπόρες',85:'Χιονόμπορες',86:'Ισχυρές χιονόμπορες',
+ 95:'Καταιγίδα',96:'Καταιγίδα με χαλάζι',99:'Καταιγίδα με χαλάζι'};
+
+function assess(w){
+  const tags = []; let lvl = 0;
+  const add = (l, t) => { tags.push([l,t]); lvl = Math.max(lvl,l); };
+  const wet = w.precip > 0.1 || [51,53,55,61,63,65,80,81,82].includes(w.code);
+  if (w.snow > 0 || [71,73,75,77,85,86].includes(w.code)) add(2,'Χιόνι');
+  if ([56,57,66,67].includes(w.code) || (wet && w.temp <= 1)) add(2,'Κίνδυνος πάγου');
+  else if (w.temp <= 3) add(1,'Πιθανός πάγος');
+  if ([95,96,99].includes(w.code)) add(2,'Καταιγίδα');
+  if (w.gust >= 70) add(2,'Θυελλώδεις ριπές'); else if (w.gust >= 50) add(1,'Δυνατός άνεμος');
+  if (w.vis != null && w.vis < 300) add(2,'Πολύ χαμηλή ορατότητα');
+  else if ((w.vis != null && w.vis < 1000) || [45,48].includes(w.code)) add(1,'Ομίχλη');
+  if (w.precip >= 2 || [65,82].includes(w.code)) add(1,'Έντονη βροχή');
+  else if (wet || w.pp >= 60) add(1,'Βροχή');
+  return {lvl, tags};
+}
+const LV = ['ok','warn','bad'], LVC = ['var(--ok)','var(--warn)','var(--bad)'], LVHEX = ['#1f9d55','#e8a300','#d62d20'];
+
+// ---------- geo helpers ----------
+function hav(a, b){ const R=6371, r=Math.PI/180;
+  const dLat=(b[1]-a[1])*r, dLon=(b[0]-a[0])*r;
+  const x=Math.sin(dLat/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(x)); }
+
+async function getJSON(url){ const r = await fetch(url); if (!r.ok) throw new Error('HTTP '+r.status+' από '+new URL(url).host); return r.json(); }
+
+async function geocode(q){
+  try {
+    const j = await getJSON('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=el&countrycodes=gr,cy,bg,mk,al,tr,it&q='+encodeURIComponent(q));
+    if (j[0]) return {lat:+j[0].lat, lon:+j[0].lon, name:j[0].display_name.split(',')[0]};
+  } catch(e){}
+  const j = await getJSON('https://geocoding-api.open-meteo.com/v1/search?count=1&language=el&format=json&name='+encodeURIComponent(q));
+  if (j.results && j.results[0]) return {lat:j.results[0].latitude, lon:j.results[0].longitude, name:j.results[0].name};
+  throw new Error('Δεν βρέθηκε η τοποθεσία «'+q+'»');
+}
+
+async function route(a, b){
+  const j = await getJSON(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson&annotations=duration`);
+  if (j.code !== 'Ok' || !j.routes.length) throw new Error('Δεν βρέθηκε οδική διαδρομή');
+  const rt = j.routes[0], c = rt.geometry.coordinates, ann = rt.legs[0].annotation && rt.legs[0].annotation.duration;
+  const dist = [0], time = [0];
+  const useAnn = ann && ann.length === c.length - 1;
+  for (let i=1;i<c.length;i++){ dist.push(dist[i-1]+hav(c[i-1],c[i])); if (useAnn) time.push(time[i-1]+ann[i-1]); }
+  const total = dist[dist.length-1];
+  if (!useAnn) for (let i=1;i<c.length;i++) time.push(rt.duration*dist[i]/total);
+  const k = rt.duration / time[time.length-1]; // align with OSRM total
+  return {coords:c, dist, time:time.map(t=>t*k), km:rt.distance/1000, sec:rt.duration};
+}
+
+function sample(r, stepKm){
+  const pts = []; let next = 0, i = 0; const total = r.dist[r.dist.length-1];
+  while (next < total){
+    while (r.dist[i+1] < next) i++;
+    const f = (next - r.dist[i]) / ((r.dist[i+1]-r.dist[i]) || 1);
+    const lerp = (x,y) => x+(y-x)*f;
+    pts.push({lon:lerp(r.coords[i][0],r.coords[i+1][0]), lat:lerp(r.coords[i][1],r.coords[i+1][1]),
+              km:next * r.km/total, sec:lerp(r.time[i],r.time[i+1])});
+    next += stepKm;
+  }
+  if (total - pts[pts.length-1].km > stepKm*0.35 || pts.length===1){
+    const L = r.coords.length-1; pts.push({lon:r.coords[L][0], lat:r.coords[L][1], km:r.km, sec:r.time[L]});
+  } else { const L = r.coords.length-1; Object.assign(pts[pts.length-1], {lon:r.coords[L][0], lat:r.coords[L][1], km:r.km, sec:r.time[L]}); }
+  return pts;
+}
+
+const VARS = 'temperature_2m,apparent_temperature,precipitation_probability,precipitation,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,visibility';
+async function weather(pts, fromDate, toDate){
+  const url = 'https://api.open-meteo.com/v1/forecast?latitude='+pts.map(p=>p.lat.toFixed(4)).join(',')+
+    '&longitude='+pts.map(p=>p.lon.toFixed(4)).join(',')+'&hourly='+VARS+'&timeformat=unixtime&timezone=auto'+
+    '&start_date='+ymd(fromDate)+'&end_date='+ymd(toDate);
+  const j = await getJSON(url);
+  return Array.isArray(j) ? j : [j];
+}
+
+function pick(wx, unix){
+  const h = wx.hourly, ts = h.time; let best = 0, bd = Infinity;
+  for (let i=0;i<ts.length;i++){ const d = Math.abs(ts[i]-unix); if (d<bd){bd=d;best=i;} }
+  if (bd > 5400) return null;
+  return {temp:h.temperature_2m[best], feels:h.apparent_temperature[best], pp:h.precipitation_probability[best]??0,
+    precip:h.precipitation[best]??0, snow:h.snowfall[best]??0, code:h.weather_code[best], wind:h.wind_speed_10m[best],
+    gust:h.wind_gusts_10m[best]??0, vis:h.visibility[best], elev:wx.elevation};
+}
+
+// ---------- state & render ----------
+let S = null, run = 0;
+
+function evaluate(depMs){
+  const k = 1 + S.slow;
+  return S.pts.map((p,i) => {
+    const at = new Date(depMs + p.sec*k*1000);
+    const w = pick(S.wx[i], Math.round(at.getTime()/1000));
+    return {...p, at, w, a: w ? assess(w) : {lvl:0,tags:[]}};
+  });
+}
+const score = rows => rows.reduce((s,r)=> s + (r.w ? [0,1,4][r.a.lvl] : 0), 0);
+
+function render(depMs){
+  S.cur = depMs;
+  const rows = evaluate(depMs), last = rows[rows.length-1];
+  const temps = rows.filter(r=>r.w).map(r=>r.w.temp);
+  const nb = rows.filter(r=>r.a.lvl===2).length, nw = rows.filter(r=>r.a.lvl===1).length;
+  const worst = rows.reduce((m,r)=> r.a.lvl > (m?m.a.lvl:-1) ? r : m, null);
+  const dur = S.r.sec*(1+S.slow), hrs = Math.floor(dur/3600), mins = Math.round(dur%3600/60);
+  const verdict = nb ? `${nb} σημεία με σοβαρό κίνδυνο` : nw ? `${nw} σημεία θέλουν προσοχή` : 'Καθαρός δρόμος';
+
+  // alternatives
+  const alts = [-4,-2,0,2,4,6].map(h => { const t = depMs + h*3600e3; const rs = evaluate(t);
+    return {h, t, s:score(rs), miss: rs.some(r=>!r.w)}; }).filter(a=>!a.miss);
+  const minS = Math.min(...alts.map(a=>a.s));
+
+  $('out').innerHTML = `
+    <div class="sum">
+      <div class="big" style="color:${LVC[nb?2:nw?1:0]}">${esc(verdict)}</div>
+      <div class="row"><span>${esc(S.a.name)} → ${esc(S.b.name)}</span><span>${Math.round(S.r.km)} km</span>
+        <span>~${hrs}ω ${pad(mins)}λ</span><span>Άφιξη ${hhmm(last.at)}</span>
+        ${temps.length?`<span>${Math.round(Math.min(...temps))}° έως ${Math.round(Math.max(...temps))}°</span>`:''}</div>
+      ${alts.length>1?`<div class="alts">${alts.map(a=>`<button type="button" data-t="${a.t}" class="${a.h===0?'cur':''}">
+        ${a.h===0?'Τώρα':(a.h>0?'+':'')+a.h+'ω'} · ${hhmm(new Date(a.t))}
+        <span class="s">${a.s===0?'χωρίς ειδοποιήσεις':'βαθμός κινδύνου '+a.s}${a.s===minS&&a.h!==0&&minS<alts.find(x=>x.h===0)?.s?' · καλύτερη':''}</span></button>`).join('')}</div>`:''}
+    </div>
+    <ol>${rows.map((r,i)=>{ const w=r.w;
+      return `<li data-i="${i}">
+        <div class="t">${hhmm(r.at)}<small>${DAYS[r.at.getDay()]} · ${Math.round(r.km)} km</small></div>
+        <div><div class="dot" style="background:${LVC[r.a.lvl]}"></div></div>
+        <div class="body">
+          <div class="top"><span class="nm" id="nm${i}">${esc(r.name || (i===0?S.a.name:i===rows.length-1?S.b.name:'…'))}</span>
+            ${w?`<span class="tmp">${Math.round(w.temp)}°</span>`:''}</div>
+          ${w?`<div class="cond">${esc(WMO[w.code]||'—')} · αίσθηση ${Math.round(w.feels)}°</div>
+          <div class="meta"><span>Βροχή ${w.pp}% · ${w.precip.toFixed(1)} mm</span><span>Άνεμος ${Math.round(w.wind)} (ριπές ${Math.round(w.gust)}) km/h</span>
+            ${w.vis!=null?`<span>Ορατότητα ${w.vis>=10000?'10+ km':(w.vis/1000).toFixed(1)+' km'}</span>`:''}<span>Υψόμετρο ${Math.round(w.elev)} m</span></div>
+          ${r.a.tags.length?`<div class="tags">${r.a.tags.map(([l,t])=>`<span class="tag ${LV[l]}">${esc(t)}</span>`).join('')}</div>`:''}`
+          :`<div class="cond">Δεν υπάρχει πρόγνωση για αυτή την ώρα</div>`}
+        </div></li>`; }).join('')}</ol>`;
+
+  // map markers
+  markers.forEach(m=>layer.removeLayer(m)); markers = [];
+  rows.forEach((r,i)=>{
+    const m = L.circleMarker([r.lat,r.lon],{radius:8,weight:2,color:'#fff',fillColor:LVHEX[r.a.lvl],fillOpacity:1})
+      .bindTooltip(`${hhmm(r.at)} · ${r.w?Math.round(r.w.temp)+'° '+(WMO[r.w.code]||''):'—'}`).addTo(layer);
+    markers.push(m);
+  });
+  if (worst && worst.a.lvl) markers[rows.indexOf(worst)].openTooltip();
+}
+
+$('out').addEventListener('click', e => {
+  const b = e.target.closest('.alts button'); if (b){ $('dep').value = (d=>ymd(d)+'T'+hhmm(d))(new Date(+b.dataset.t)); render(+b.dataset.t); return; }
+  const li = e.target.closest('li'); if (li){ const p = S.pts[+li.dataset.i]; map.setView([p.lat,p.lon], 11); markers[+li.dataset.i].openTooltip(); }
+});
+
+async function names(myRun){
+  for (let i=1;i<S.pts.length-1;i++){
+    if (myRun !== run) return;
+    const p = S.pts[i];
+    try {
+      const j = await getJSON(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=12&accept-language=el&lat=${p.lat}&lon=${p.lon}`);
+      const a = j.address || {};
+      p.name = a.village || a.town || a.city || a.municipality || a.suburb || a.county || a.state_district || '';
+      if (myRun !== run) return;
+      const el = $('nm'+i); if (el) el.textContent = p.name || ('km '+Math.round(p.km));
+    } catch(e){}
+    await new Promise(r=>setTimeout(r,1100)); // Nominatim: max 1 αίτημα/δευτ.
+  }
+}
+
+$('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const myRun = ++run, go = $('go');
+  const v = {from:$('from').value.trim(), to:$('to').value.trim(), step:$('step').value, slow:$('slow').value};
+  try { localStorage.setItem('kd', JSON.stringify(v)); } catch(e){}
+  const dep = new Date($('dep').value);
+  const msg = t => $('out').innerHTML = `<div class="msg">${esc(t)}</div>`;
+  go.disabled = true;
+  try {
+    msg('Εντοπισμός τοποθεσιών…');
+    const [a, b] = await Promise.all([geocode(v.from), geocode(v.to)]);
+    msg('Υπολογισμός διαδρομής…');
+    const r = await route(a, b);
+    const pts = sample(r, +v.step);
+    layer.clearLayers(); markers = [];
+    const line = L.polyline(r.coords.map(c=>[c[1],c[0]]), {color:'#0b4f9c',weight:5,opacity:.85}).addTo(layer);
+    map.fitBounds(line.getBounds(), {padding:[24,24]});
+    const end = new Date(dep.getTime() + (r.sec*(1+ +v.slow) + 7*3600)*1000);
+    const start = new Date(dep.getTime() - 5*3600e3);
+    if ((end - Date.now()) > 15.5*864e5) throw new Error('Η πρόγνωση φτάνει μέχρι ~16 ημέρες μπροστά.');
+    msg('Λήψη πρόγνωσης για '+pts.length+' σημεία…');
+    const wx = await weather(pts, start < new Date() ? new Date() : start, end);
+    if (myRun !== run) return;
+    S = {a, b, r, pts, wx, slow:+v.slow};
+    render(dep.getTime());
+    names(myRun);
+  } catch(err){
+    $('out').innerHTML = `<div class="msg err">${esc(err.message || err)}</div>`;
+  } finally { go.disabled = false; }
+});
+}
+</script>
+</body>
+</html>
