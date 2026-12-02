@@ -25,6 +25,11 @@ label{display:grid;gap:4px;font-size:13px;opacity:.9;position:relative}
 .sugg small{color:#5b6672;margin-left:6px;font-size:12px}
 input::placeholder{color:#5b6672}
 input,select,button{font:inherit;font-size:16px;height:44px;border-radius:8px;border:0;padding:0 12px}
+input,select{width:100%} /* το date/time του Android αλλιώς ξεχειλίζει στη διπλανή στήλη */
+/* Leaflet: φωτεινές γραμμές ανάμεσα στα tiles σε οθόνες με κλασματικό pixel ratio (π.χ. Pixel 2.625).
+   Αιτία: το Leaflet 1.9.4 βάζει mix-blend-mode:plus-lighter στα tiles, και οι άκρες που επικαλύπτονται
+   κατά κλάσμα pixel προστίθενται σε λευκό. Κανονικό blending + 1px επικάλυψη = ούτε κενό ούτε γραμμή. */
+.leaflet-container img.leaflet-tile{mix-blend-mode:normal;width:257px!important;height:257px!important}
 input,select{background:#fff;color:#14181d}
 button{background:#ffd23f;color:#14181d;font-weight:700;cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
