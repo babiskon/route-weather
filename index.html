@@ -63,7 +63,7 @@ li:hover .body{border-color:var(--mute)}
     <label>Προς<input id="to" required value="Πτολεμαΐδα" autocomplete="off"></label>
     <label>Αναχώρηση<input id="dep" type="datetime-local" required></label>
     <label>Σημείο κάθε<select id="step"><option value="20">20 km</option><option value="30" selected>30 km</option><option value="50">50 km</option></select></label>
-    <label>Στάσεις / καθυστέρηση<select id="slow"><option value="0">καμία</option><option value="0.1" selected>+10%</option><option value="0.2">+20%</option><option value="0.3">+30%</option></select></label>
+    <label>Στάσεις / καθυστέρηση<select id="slow"><option value="0" selected>καμία</option><option value="0.1">+10%</option><option value="0.2">+20%</option><option value="0.3">+30%</option></select></label>
     <button id="go">Υπολογισμός</button>
   </form>
 </header>
@@ -129,9 +129,20 @@ function hav(a, b){ const R=6371, r=Math.PI/180;
 
 async function getJSON(url){ const r = await fetch(url); if (!r.ok) throw new Error('HTTP '+r.status+' από '+new URL(url).host); return r.json(); }
 
+// Nominatim: max 1 αίτημα/δευτ. — όλες οι κλήσεις περνούν από εδώ, σειριακά.
+let nomQ = Promise.resolve(), nomLast = 0;
+function nominatim(url){
+  const p = nomQ.then(async () => {
+    const wait = nomLast + 1100 - Date.now(); if (wait > 0) await new Promise(r=>setTimeout(r,wait));
+    try { return await getJSON(url); } finally { nomLast = Date.now(); }
+  });
+  nomQ = p.catch(()=>{});
+  return p;
+}
+
 async function geocode(q){
   try {
-    const j = await getJSON('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=el&countrycodes=gr,cy,bg,mk,al,tr,it&q='+encodeURIComponent(q));
+    const j = await nominatim('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=el&countrycodes=gr,cy,bg,mk,al,tr,it&q='+encodeURIComponent(q));
     if (j[0]) return {lat:+j[0].lat, lon:+j[0].lon, name:j[0].display_name.split(',')[0]};
   } catch(e){}
   const j = await getJSON('https://geocoding-api.open-meteo.com/v1/search?count=1&language=el&format=json&name='+encodeURIComponent(q));
@@ -205,8 +216,9 @@ function render(depMs){
   const temps = rows.filter(r=>r.w).map(r=>r.w.temp);
   const nb = rows.filter(r=>r.a.lvl===2).length, nw = rows.filter(r=>r.a.lvl===1).length;
   const worst = rows.reduce((m,r)=> r.a.lvl > (m?m.a.lvl:-1) ? r : m, null);
-  const dur = S.r.sec*(1+S.slow), hrs = Math.floor(dur/3600), mins = Math.round(dur%3600/60);
-  const verdict = nb ? `${nb} σημεία με σοβαρό κίνδυνο` : nw ? `${nw} σημεία θέλουν προσοχή` : 'Καθαρός δρόμος';
+  const durMin = Math.round(S.r.sec*(1+S.slow)/60), hrs = Math.floor(durMin/60), mins = durMin%60;
+  const verdict = nb ? (nb===1 ? '1 σημείο με σοβαρό κίνδυνο' : `${nb} σημεία με σοβαρό κίνδυνο`)
+    : nw ? (nw===1 ? '1 σημείο θέλει προσοχή' : `${nw} σημεία θέλουν προσοχή`) : 'Καθαρός δρόμος';
 
   // alternatives
   const alts = [-4,-2,0,2,4,6].map(h => { const t = depMs + h*3600e3; const rs = evaluate(t);
@@ -228,7 +240,7 @@ function render(depMs){
         <div class="t">${hhmm(r.at)}<small>${DAYS[r.at.getDay()]} · ${Math.round(r.km)} km</small></div>
         <div><div class="dot" style="background:${LVC[r.a.lvl]}"></div></div>
         <div class="body">
-          <div class="top"><span class="nm" id="nm${i}">${esc(r.name || (i===0?S.a.name:i===rows.length-1?S.b.name:'…'))}</span>
+          <div class="top"><span class="nm" id="nm${i}">${esc(r.name || (i===0?S.a.name:i===rows.length-1?S.b.name:r.name===''?'km '+Math.round(r.km):'…'))}</span>
             ${w?`<span class="tmp">${Math.round(w.temp)}°</span>`:''}</div>
           ${w?`<div class="cond">${esc(WMO[w.code]||'—')} · αίσθηση ${Math.round(w.feels)}°</div>
           <div class="meta"><span>Βροχή ${w.pp}% · ${w.precip.toFixed(1)} mm</span><span>Άνεμος ${Math.round(w.wind)} (ριπές ${Math.round(w.gust)}) km/h</span>
@@ -249,7 +261,7 @@ function render(depMs){
 
 $('out').addEventListener('click', e => {
   const b = e.target.closest('.alts button'); if (b){ $('dep').value = (d=>ymd(d)+'T'+hhmm(d))(new Date(+b.dataset.t)); render(+b.dataset.t); return; }
-  const li = e.target.closest('li'); if (li){ const p = S.pts[+li.dataset.i]; map.setView([p.lat,p.lon], 11); markers[+li.dataset.i].openTooltip(); }
+  const li = e.target.closest('li'); if (li){ const p = S.pts[+li.dataset.i]; map.setView([p.lat,p.lon], 11); markers.forEach(m=>m.closeTooltip()); markers[+li.dataset.i].openTooltip(); }
 });
 
 async function names(myRun){
@@ -257,13 +269,14 @@ async function names(myRun){
     if (myRun !== run) return;
     const p = S.pts[i];
     try {
-      const j = await getJSON(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=12&accept-language=el&lat=${p.lat}&lon=${p.lon}`);
+      // zoom=14: επιστρέφει χωριό/πόλη· με zoom=12 έβγαιναν διοικητικά ονόματα («Δημοτική Ενότητα Λαμιέων»)
+      const j = await nominatim(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=14&accept-language=el&lat=${p.lat}&lon=${p.lon}`);
       const a = j.address || {};
-      p.name = a.village || a.town || a.city || a.municipality || a.suburb || a.county || a.state_district || '';
+      const admin = /^(Δημοτική Ενότητα|Δήμος|Κοινότητα|Περιφερειακή Ενότητα|Περιφέρεια)\s/;
+      p.name = [a.town, a.village, a.city, a.suburb, a.hamlet].find(n => n && !admin.test(n)) || '';
       if (myRun !== run) return;
       const el = $('nm'+i); if (el) el.textContent = p.name || ('km '+Math.round(p.km));
     } catch(e){}
-    await new Promise(r=>setTimeout(r,1100)); // Nominatim: max 1 αίτημα/δευτ.
   }
 }
 
