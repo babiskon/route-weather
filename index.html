@@ -123,6 +123,8 @@ const pad = n => String(n).padStart(2,'0');
 const hhmm = d => pad(d.getHours())+':'+pad(d.getMinutes());
 const ymd = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const DAYS = ['Κυρ','Δευ','Τρι','Τετ','Πεμ','Παρ','Σαβ'];
+// «Τετ 9/12 10:36» (μέρα/μήνας): το πεδίο αναχώρησης εμφανίζεται στη μορφή του browser (π.χ. 12/09 στα αγγλικά)
+const dayDate = d => `${DAYS[d.getDay()]} ${d.getDate()}/${d.getMonth()+1} ${hhmm(d)}`;
 // GoatCounter event: μόνο το όνομα, ποτέ τοποθεσίες ή ώρες
 const track = name => { try { window.goatcounter?.count?.({path: name, title: name, event: true}); } catch(e){} };
 
@@ -436,10 +438,10 @@ function render(depMs){
     <div class="sum">
       <div class="big" style="color:${LVC[nb?2:nw?1:0]}">${esc(verdict)}</div>
       <div class="row"><span>${esc(S.a.name)} → ${esc(S.b.name)}</span><span>${Math.round(S.r.km)} km</span>
-        <span>~${hrs}ω ${pad(mins)}λ${stopMin?` οδήγηση${detMin>=1?` (+${hm(detMin)} παράκαμψη)`:''} + ${hm(stopMin)} στάσεις`:''}</span><span>Άφιξη ${hhmm(last.at)}</span>
+        <span>~${hrs}ω ${pad(mins)}λ${stopMin?` οδήγηση${detMin>=1?` (+${hm(detMin)} παράκαμψη)`:''} + ${hm(stopMin)} στάσεις`:''}</span><span>Αναχώρηση ${dayDate(new Date(depMs))}</span><span>Άφιξη ${dayDate(last.at)}</span>
         ${temps.length?`<span>${Math.round(Math.min(...temps))}° έως ${Math.round(Math.max(...temps))}°</span>`:''}</div>
       ${alts.length>1?`<div class="altsh">Εναλλακτικές ώρες αναχώρησης <button type="button" class="info" aria-expanded="false" aria-label="Τι είναι ο βαθμός κινδύνου" title="${SCORE_HELP}">ⓘ</button></div><div class="hint" hidden>${SCORE_HELP}</div><div class="alts">${alts.map(a=>`<button type="button" data-t="${a.t}" class="l${a.lv}${a.h===0?' cur':''}${isBest(a)?' best':''}" title="${esc(['χωρίς ειδοποιήσεις','θέλει προσοχή','σοβαρός κίνδυνος'][a.lv])}">
-        ${isBest(a)?'★ ':''}${a.h===0?'Επιλογή':(a.h>0?'+':'')+a.h+'ω'} · ${hhmm(new Date(a.t))}
+        ${isBest(a)?'★ ':''}${a.h===0?'Επιλογή':(a.h>0?'+':'')+a.h+'ω'} · ${ymd(new Date(a.t))===ymd(new Date(depMs)) ? '' : DAYS[new Date(a.t).getDay()]+' '}${hhmm(new Date(a.t))}
         <span class="s">${a.s===0?'χωρίς ειδοποιήσεις':'βαθμός κινδύνου '+a.s}${isBest(a)?' · καλύτερη':''}</span></button>`).join('')}</div>`:''}
     </div>
     ${risky && risky < rows.length ? `<div class="flt"><span>${filt ? `Εμφανίζονται μόνο τα σημεία με ειδοποίηση (${risky} από ${rows.length})` : `Όλα τα σημεία (${rows.length})`}</span>
