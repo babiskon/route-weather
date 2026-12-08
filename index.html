@@ -236,9 +236,9 @@ autocomplete($('from')); autocomplete($('to'));
 const place = inp => inp._place && inp._place.name === inp.value.trim() ? Promise.resolve(inp._place) : geocode(inp.value.trim());
 
 // ---------- stops ----------
-// Στάση = τόπος + λεπτά. «Κουμπώνει» στο πλησιέστερο σημείο της διαδρομής (χωρίς νέα διαδρομή):
-// τα σημεία πριν από τη στάση κρατούν την ώρα τους, όσα είναι μετά μετατοπίζονται κατά τα λεπτά της.
-const STOP_MAX_KM = 5, STOP_MINS = [10,15,20,30,45,60,90];
+// Στάση = τόπος + λεπτά. Η διαδρομή περνά από τις στάσεις (OSRM waypoints), άρα μετράει και η παράκαμψη.
+// Σειρά στάσεων: όπως πέφτουν πάνω στην απευθείας διαδρομή. Αλλαγή τόπου ⇒ νέος υπολογισμός· αλλαγή λεπτών ⇒ μόνο νέα απόδοση.
+const STOP_MINS = [10,15,20,30,45,60,90];
 const stops = [];
 const minsSelect = v => { const s = document.createElement('select');
   s.innerHTML = STOP_MINS.map(m=>`<option value="${m}"${m===v?' selected':''}>${m} λεπ</option>`).join(''); return s; };
@@ -265,29 +265,29 @@ const stopsState = () => stops.map(st => ({q:st.inp.value.trim(), min:+st.sel.va
   ...(st.inp._place && st.inp._place.name === st.inp.value.trim() ? {lat:st.inp._place.lat, lon:st.inp._place.lon} : {})})).filter(o => o.q);
 const saveStops = () => { try { const s = JSON.parse(localStorage.getItem('kd') || '{}'); s.stops = stopsState(); localStorage.setItem('kd', JSON.stringify(s)); } catch(e){} };
 
-// Πλησιέστερη κορυφή της διαδρομής (η πρώτη, αν η διαδρομή περνά δύο φορές από το ίδιο σημείο).
+// Πλησιέστερη κορυφή της διαδρομής (η πρώτη, αν η διαδρομή περνά δύο φορές από το ίδιο σημείο). Για τη σειρά των στάσεων.
 function snap(r, lat, lon){
   const c = r.coords, total = r.dist[r.dist.length-1]; let bi = 0, bd = Infinity;
   for (let i=0;i<c.length;i++){ const d = hav(c[i], [lon,lat]); if (d < bd - 1e-6){ bd = d; bi = i; } }
   return {sec:r.time[bi], km:r.dist[bi]*r.km/total, lat:c[bi][1], lon:c[bi][0], d:bd};
 }
-// Βρίσκει τις συντεταγμένες κάθε στάσης (geocode αν δεν διαλέχτηκε πρόταση) και τις κουμπώνει στη διαδρομή r.
-// Επιστρέφει τις στάσεις που μετράνε, ταξινομημένες κατά τη σειρά της διαδρομής.
-async function resolveStops(r){
+// Συντεταγμένες κάθε στάσης (geocode αν δεν διαλέχτηκε πρόταση). Όσες δεν βρεθούν σημειώνονται και αγνοούνται.
+async function geocodeStops(){
+  const out = [];
   for (const st of stops){
-    const q = st.inp.value.trim(); st.snap = null; st.off.hidden = true;
+    const q = st.inp.value.trim(); st.off.hidden = true;
     if (!q) continue;
     if (!(st.inp._place && st.inp._place.name === q)){
-      try { st.inp._place = await geocode(q); st.inp._place.name = q; }
-      catch(e){ st.off.textContent = 'Δεν βρέθηκε ο τόπος'; st.off.hidden = false; continue; }
+      try { const g = await geocode(q); st.inp._place = {lat:g.lat, lon:g.lon, name:q}; }
+      catch(e){ st.off.textContent = 'Δεν βρέθηκε ο τόπος · δεν υπολογίζεται'; st.off.hidden = false; continue; }
     }
-    if (!r) continue;
-    const sn = snap(r, st.inp._place.lat, st.inp._place.lon);
-    if (sn.d > STOP_MAX_KM){ st.off.textContent = `Εκτός διαδρομής (${Math.round(sn.d)} km μακριά) · δεν υπολογίζεται`; st.off.hidden = false; continue; }
-    st.snap = {...sn, min:+st.sel.value, name:q};
+    out.push({st, lat:st.inp._place.lat, lon:st.inp._place.lon});
   }
-  return stops.filter(st => st.snap).map(st => st.snap).sort((a,b) => a.sec - b.sec);
+  return out;
 }
+// Υπογραφή των τόπων των στάσεων: αν αλλάξει, χρειάζεται νέα διαδρομή.
+const viaSig = () => stops.map(st => { const q = st.inp.value.trim(), p = st.inp._place; if (!q) return null;
+  return p && p.name === q ? p.lat.toFixed(5)+','+p.lon.toFixed(5) : 'q:'+q; }).filter(Boolean).sort().join('|');
 const stopSec = (list = S.stops) => list.reduce((t,s) => t + s.min*60, 0);
 // Το Open-Meteo δίνει ολόκληρες ημέρες: ξαναφέρνει πρόγνωση μόνο αν οι στάσεις περνούν σε νέα ημέρα.
 async function ensureWeather(depMs){
@@ -308,10 +308,10 @@ async function ensureStopWeather(){
 let stopsRun = 0;
 async function stopsChanged(){
   saveStops();
+  if (!S) return;
+  if (viaSig() !== S.viaSig){ $('f').requestSubmit(); return; } // άλλαξε τόπος στάσης: νέα διαδρομή
+  S.stops.forEach(s => { s.min = +s.st.sel.value; s.name = s.st.inp.value.trim(); }); // μόνο λεπτά/όνομα
   const my = ++stopsRun, cur = S;
-  const list = await resolveStops(cur && cur.r);
-  if (my !== stopsRun || !cur || cur !== S) return;
-  S.stops = list;
   try { await ensureWeather(S.cur); await ensureStopWeather(); } catch(e){}
   if (my === stopsRun && cur === S) render(S.cur);
 }
@@ -327,17 +327,21 @@ function myLocation(){
   });
 }
 
-async function route(a, b){
-  const j = await getJSON(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson&annotations=duration`);
-  if (j.code !== 'Ok' || !j.routes.length) throw new Error('Δεν βρέθηκε οδική διαδρομή');
-  const rt = j.routes[0], c = rt.geometry.coordinates, ann = rt.legs[0].annotation && rt.legs[0].annotation.duration;
+// via: στάσεις από τις οποίες περνά η διαδρομή (με τη σειρά). wps: χρόνος/km/θέση κάθε στάσης πάνω στη διαδρομή.
+async function route(a, b, via = []){
+  const j = await getJSON(`https://router.project-osrm.org/route/v1/driving/${[a,...via,b].map(p=>p.lon+','+p.lat).join(';')}?overview=full&geometries=geojson&annotations=duration`);
+  if (j.code !== 'Ok' || !j.routes.length) throw new Error(via.length ? 'Δεν βρέθηκε οδική διαδρομή μέσω των στάσεων' : 'Δεν βρέθηκε οδική διαδρομή');
+  const rt = j.routes[0], c = rt.geometry.coordinates, ann = rt.legs.flatMap(l => (l.annotation && l.annotation.duration) || []);
   const dist = [0], time = [0];
-  const useAnn = ann && ann.length === c.length - 1;
+  const useAnn = ann.length === c.length - 1;
   for (let i=1;i<c.length;i++){ dist.push(dist[i-1]+hav(c[i-1],c[i])); if (useAnn) time.push(time[i-1]+ann[i-1]); }
   const total = dist[dist.length-1];
   if (!useAnn) for (let i=1;i<c.length;i++) time.push(rt.duration*dist[i]/total);
   const k = rt.duration / time[time.length-1]; // align with OSRM total
-  return {coords:c, dist, time:time.map(t=>t*k), km:rt.distance/1000, sec:rt.duration};
+  let ts = 0, ds = 0;
+  const wps = rt.legs.slice(0,-1).map((l,i) => { ts += l.duration; ds += l.distance; const loc = j.waypoints[i+1].location;
+    return {sec:ts, km:ds/1000, lat:loc[1], lon:loc[0]}; });
+  return {coords:c, dist, time:time.map(t=>t*k), km:rt.distance/1000, sec:rt.duration, wps};
 }
 
 function sample(r, stepKm){
@@ -402,6 +406,7 @@ function render(depMs){
   const risky = nb + nw, filt = risky > 0 && !S.showAll; // προεπιλογή: μόνο σημεία με ειδοποίηση (ο χάρτης δείχνει όλα)
   const worst = rows.reduce((m,r)=> r.a.lvl > (m?m.a.lvl:-1) ? r : m, null);
   const durMin = Math.round(S.r.sec*(1+S.slow)/60), hrs = Math.floor(durMin/60), mins = durMin%60, stopMin = Math.round(stopSec()/60);
+  const detMin = Math.round((S.r.sec - S.base.sec)*(1+S.slow)/60), hm = m => m>=60 ? Math.floor(m/60)+'ω '+pad(m%60)+'λ' : m+'λ';
   // στάσεις: ώρα άφιξης/αναχώρησης· μπαίνουν στη λίστα πριν από το πρώτο σημείο μετά από αυτές
   const stRows = S.stops.map((s,j) => { const before = S.stops.slice(0,j).reduce((t,x)=>t+x.min*60,0);
     const at = new Date(depMs + (s.sec*(1+S.slow) + before)*1000), to = new Date(at.getTime()+s.min*60e3);
@@ -430,7 +435,7 @@ function render(depMs){
     <div class="sum">
       <div class="big" style="color:${LVC[nb?2:nw?1:0]}">${esc(verdict)}</div>
       <div class="row"><span>${esc(S.a.name)} → ${esc(S.b.name)}</span><span>${Math.round(S.r.km)} km</span>
-        <span>~${hrs}ω ${pad(mins)}λ${stopMin?` οδήγηση + ${stopMin>=60?Math.floor(stopMin/60)+'ω '+pad(stopMin%60)+'λ':stopMin+'λ'} στάσεις`:''}</span><span>Άφιξη ${hhmm(last.at)}</span>
+        <span>~${hrs}ω ${pad(mins)}λ${stopMin?` οδήγηση${detMin>=1?` (+${hm(detMin)} παράκαμψη)`:''} + ${hm(stopMin)} στάσεις`:''}</span><span>Άφιξη ${hhmm(last.at)}</span>
         ${temps.length?`<span>${Math.round(Math.min(...temps))}° έως ${Math.round(Math.max(...temps))}°</span>`:''}</div>
       ${alts.length>1?`<div class="altsh">Εναλλακτικές ώρες αναχώρησης <button type="button" class="info" aria-expanded="false" aria-label="Τι είναι ο βαθμός κινδύνου" title="${SCORE_HELP}">ⓘ</button></div><div class="hint" hidden>${SCORE_HELP}</div><div class="alts">${alts.map(a=>`<button type="button" data-t="${a.t}" class="l${a.lv}${a.h===0?' cur':''}${isBest(a)?' best':''}" title="${esc(['χωρίς ειδοποιήσεις','θέλει προσοχή','σοβαρός κίνδυνος'][a.lv])}">
         ${isBest(a)?'★ ':''}${a.h===0?'Επιλογή':(a.h>0?'+':'')+a.h+'ω'} · ${hhmm(new Date(a.t))}
@@ -472,24 +477,24 @@ $('out').addEventListener('click', e => {
   const li = e.target.closest('li'); if (li){ const p = S.pts[+li.dataset.i]; map.setView([p.lat,p.lon], 11); markers.forEach(m=>m.closeTooltip()); markers[+li.dataset.i].openTooltip(); }
 });
 
-// Πάτημα στον χάρτη: στάση στο πλησιέστερο σημείο της διαδρομής.
+// Πάτημα στον χάρτη: στάση σε εκείνο το σημείο (η διαδρομή θα περάσει από εκεί).
 map.on('click', e => {
   if (!S) return;
-  const sn = snap(S.r, e.latlng.lat, e.latlng.lng), box = document.createElement('div'); box.className = 'pp';
-  if (sn.d > STOP_MAX_KM){ box.textContent = `Εκτός διαδρομής (${Math.round(sn.d)} km μακριά). Πάτησε πιο κοντά στη γραμμή.`; }
-  else {
-    const t = document.createElement('b'); t.textContent = `Στάση εδώ · km ${Math.round(sn.km)}`;
+  const sn = {lat:+e.latlng.lat.toFixed(5), lon:+e.latlng.lng.toFixed(5)}, label = 'Σημείο στον χάρτη';
+  const box = document.createElement('div'); box.className = 'pp';
+  {
+    const t = document.createElement('b'); t.textContent = 'Στάση εδώ';
     const sel = minsSelect(30), add = document.createElement('button'); add.type = 'button'; add.textContent = 'Προσθήκη στάσης';
     box.append(t, sel, add);
     add.addEventListener('click', async () => {
       map.closePopup(); track('stop-map');
-      const st = addStopRow({q:'km '+Math.round(sn.km), min:+sel.value, lat:sn.lat, lon:sn.lon});
+      const st = addStopRow({q:label, min:+sel.value, lat:sn.lat, lon:sn.lon});
       stopsChanged();
       try { // όνομα τόπου (ίδια λογική με names())
         const j = await nominatim(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=14&accept-language=el&lat=${sn.lat}&lon=${sn.lon}`);
         const ad = j.address || {}, admin = /^(Δημοτική Ενότητα|Δήμος|Κοινότητα|Περιφερειακή Ενότητα|Περιφέρεια)\s/;
         const n = [ad.town, ad.village, ad.city, ad.suburb, ad.hamlet].find(x => x && !admin.test(x));
-        if (n && st.inp.value === 'km '+Math.round(sn.km)){ st.inp.value = n; st.inp._place = {lat:sn.lat, lon:sn.lon, name:n}; stopsChanged(); }
+        if (n && st.inp.value === label){ st.inp.value = n; st.inp._place = {lat:sn.lat, lon:sn.lon, name:n}; stopsChanged(); }
       } catch(err){}
     });
   }
@@ -519,23 +524,33 @@ $('f').addEventListener('submit', async e => {
   try { localStorage.setItem('kd', JSON.stringify({...v, stops:stopsState()})); } catch(e){}
   if (!depTouched) $('dep').value = nowVal();
   const dep = new Date($('dep').value);
-  const msg = t => $('out').innerHTML = `<div class="msg">${esc(t)}</div>`;
+  // Αλλαγή στάσης ξεκινά νέο υπολογισμό ενώ τρέχει ο προηγούμενος: ο παλιός δεν πρέπει να γράψει πάνω στον νέο.
+  const msg = t => { if (myRun === run) $('out').innerHTML = `<div class="msg">${esc(t)}</div>`; };
   go.disabled = true;
   let stage = 'places';
   try {
     msg('Εντοπισμός τοποθεσιών…');
     if (!v.from) track('start-my-location');
-    const [a, b] = await Promise.all([v.from ? place($('from')) : myLocation(), place($('to'))]);
+    // ίδια αφετηρία/προορισμός με τον προηγούμενο υπολογισμό (π.χ. άλλαξε μόνο στάση): χωρίς νέο geocode/απευθείας διαδρομή
+    const reuse = S && v.from && S.q.from === v.from && S.q.to === v.to;
+    const [a, b] = reuse ? [S.a, S.b] : await Promise.all([v.from ? place($('from')) : myLocation(), place($('to'))]);
+    if (myRun !== run) return;
     msg('Υπολογισμός διαδρομής…');
     stage = 'route';
-    const r = await route(a, b);
+    const base = reuse ? S.base : await route(a, b);
+    stage = 'stops';
+    const sl = (await geocodeStops()).map(x => ({...x, pos:snap(base, x.lat, x.lon).sec})).sort((x,y) => x.pos - y.pos);
+    const sig = viaSig();
+    if (myRun !== run) return;
+    stage = 'route';
+    const r = sl.length ? await route(a, b, sl) : base;
+    if (myRun !== run) return;
+    const stList = sl.map((x,k) => ({...r.wps[k], st:x.st, min:+x.st.sel.value, name:x.st.inp.value.trim()}));
     stage = 'weather';
     const pts = sample(r, +v.step);
     layer.clearLayers(); markers = [];
     const line = L.polyline(r.coords.map(c=>[c[1],c[0]]), {color:'#0b4f9c',weight:5,opacity:.85}).addTo(layer);
     map.fitBounds(line.getBounds(), {padding:[24,24]});
-    const stList = await resolveStops(r); // geocode + κούμπωμα στη νέα διαδρομή
-    if (myRun !== run) return;
     const end = new Date(dep.getTime() + (r.sec*(1+ +v.slow) + stopSec(stList) + 7*3600)*1000);
     const start = new Date(dep.getTime() - 5*3600e3);
     if ((end - Date.now()) > 15.5*864e5){ stage = 'too-far-ahead'; throw new Error('Η πρόγνωση φτάνει μέχρι ~16 ημέρες μπροστά.'); }
@@ -543,16 +558,17 @@ $('f').addEventListener('submit', async e => {
     const wx = await weather(pts, start < new Date() ? new Date() : start, end);
     if (myRun !== run) return;
     const from = start < new Date() ? new Date() : start;
-    S = {a, b, r, pts, wx, wxTo:ymd(end), wxRange:[from,end], swx:new Map(), slow:+v.slow, stops:stList};
+    S = {a, b, r, base, q:{from:v.from, to:v.to}, viaSig:sig, pts, wx, wxTo:ymd(end), wxRange:[from,end], swx:new Map(), slow:+v.slow, stops:stList};
     try { await ensureStopWeather(); } catch(e){} // χωρίς πρόγνωση στάσης η διαδρομή εμφανίζεται κανονικά
     if (myRun !== run) return;
     render(dep.getTime());
     names(myRun);
     track('route-ok');
   } catch(err){
+    if (myRun !== run) return;
     track('route-fail-' + stage);
     $('out').innerHTML = `<div class="msg err">${esc(err.message || err)}</div>`;
-  } finally { go.disabled = false; }
+  } finally { if (myRun === run) go.disabled = false; }
 });
 
 // PWA: service worker (εγκατάσταση στο κινητό, άνοιγμα χωρίς σύνδεση)
