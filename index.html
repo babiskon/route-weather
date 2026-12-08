@@ -51,6 +51,8 @@ main{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:16px;p
 .alts button{height:auto;padding:6px 10px;font-size:13px;font-weight:600;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
 .alts button.cur{border-color:var(--sign);box-shadow:inset 0 0 0 1px var(--sign)}
 .alts .s{display:block;font-weight:400;color:var(--mute);font-size:12px}
+.alts button.l0{border-left:4px solid var(--ok)}.alts button.l1{border-left:4px solid var(--warn)}.alts button.l2{border-left:4px solid var(--bad)}
+.alts .best .s{color:var(--ink);font-weight:600}
 ol{list-style:none;margin:0;padding:0;position:relative}
 ol::before{content:"";position:absolute;left:69px;top:8px;bottom:8px;width:2px;background:var(--line)}
 li{display:grid;grid-template-columns:58px 22px minmax(0,1fr);gap:0 8px;padding:10px 0;cursor:pointer}
@@ -73,6 +75,18 @@ li:hover .body{border-color:var(--mute)}
 .msg{padding:14px 16px;border-radius:10px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
 .msg.err{color:var(--bad);border-color:var(--bad)}
 .note{font-size:12px;color:var(--mute);margin-top:14px}
+#stops{grid-column:1/-1;display:grid;gap:6px;font-size:13px}
+#stops .hd{display:flex;align-items:center;gap:10px;opacity:.9}
+#stops .add{height:32px;padding:0 12px;font-size:14px;background:rgba(255,255,255,.15);color:#fff;border:1px solid rgba(255,255,255,.5)}
+.stop{display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:6px;position:relative;max-width:560px}
+.stop .x{background:rgba(255,255,255,.15);color:#fff;font-size:18px;padding:0}
+.stop .off{grid-column:1/-1;font-size:12px;color:#ffd23f}
+li.st{cursor:pointer}
+li.st .body{background:transparent;border-style:dashed;padding:6px 12px}
+li.st .dot{background:var(--card);border-color:var(--sign);width:12px;height:12px}
+.stopico{font-size:18px;line-height:1;text-align:center;filter:drop-shadow(0 0 2px #fff)}
+.leaflet-popup-content .pp{display:grid;gap:6px;font:14px Commissioner,system-ui,sans-serif}
+.leaflet-popup-content .pp select,.leaflet-popup-content .pp button{height:36px;font-size:14px}
 @media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}#map{position:relative;height:320px;min-height:0;order:-1}}
 </style>
 <!-- Στατιστικά χρήσης: GoatCounter (χωρίς cookies). Αγνοεί localhost. Events: track() πιο κάτω -->
@@ -86,8 +100,9 @@ li:hover .body{border-color:var(--mute)}
     <label>Προς<input id="to" required value="Πτολεμαΐδα" autocomplete="off"></label>
     <label>Αναχώρηση<input id="dep" type="datetime-local" required></label>
     <label>Σημείο κάθε<select id="step"><option value="20">20 km</option><option value="30" selected>30 km</option><option value="50">50 km</option></select></label>
-    <label>Στάσεις / καθυστέρηση<select id="slow"><option value="0" selected>καμία</option><option value="0.1">+10%</option><option value="0.2">+20%</option><option value="0.3">+30%</option></select></label>
+    <label>Πιο αργή οδήγηση<select id="slow"><option value="0" selected>καμία</option><option value="0.1">+10%</option><option value="0.2">+20%</option><option value="0.3">+30%</option></select></label>
     <button id="go">Υπολογισμός</button>
+    <div id="stops"><div class="hd">Στάσεις στη διαδρομή <button type="button" class="add">+ Στάση</button></div></div>
   </form>
 </header>
 <main>
@@ -122,7 +137,7 @@ try { const s = JSON.parse(localStorage.getItem('kd') || '{}');
 const map = L.map('map').setView([39.3, 22.5], 7);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18, attribution:'© OpenStreetMap'}).addTo(map);
 const layer = L.layerGroup().addTo(map);
-let markers = [];
+let markers = [], stopMarkers = [];
 
 // ---------- weather codes ----------
 const WMO = {0:'Αίθριος',1:'Κυρίως αίθριος',2:'Λίγα σύννεφα',3:'Συννεφιά',45:'Ομίχλη',48:'Παγωμένη ομίχλη',
@@ -183,11 +198,11 @@ async function geocode(q){
 }
 
 // Προτάσεις καθώς πληκτρολογείς: Open-Meteo geocoding (η πολιτική του Nominatim απαγορεύει autocomplete).
-function autocomplete(inp){
+function autocomplete(inp, onPick){
   const ul = document.createElement('ul'); ul.className = 'sugg'; ul.hidden = true; inp.after(ul);
   let items = [], sel = -1, timer, seq = 0;
   const close = () => { ul.hidden = true; sel = -1; };
-  const choose = it => { inp.value = it.name; inp._place = it; close(); };
+  const choose = it => { inp.value = it.name; inp._place = it; close(); onPick && onPick(it); };
   const draw = () => { ul.innerHTML = items.map((it,i)=>`<li class="${i===sel?'on':''}" data-i="${i}">${esc(it.name)}<small>${esc(it.sub)}</small></li>`).join('');
     ul.hidden = !items.length; };
   inp.addEventListener('input', () => {
@@ -218,6 +233,80 @@ autocomplete($('from')); autocomplete($('to'));
 
 // Αν διαλέχτηκε πρόταση, χρησιμοποίησε τις συντεταγμένες της· αλλιώς geocode του κειμένου.
 const place = inp => inp._place && inp._place.name === inp.value.trim() ? Promise.resolve(inp._place) : geocode(inp.value.trim());
+
+// ---------- stops ----------
+// Στάση = τόπος + λεπτά. «Κουμπώνει» στο πλησιέστερο σημείο της διαδρομής (χωρίς νέα διαδρομή):
+// τα σημεία πριν από τη στάση κρατούν την ώρα τους, όσα είναι μετά μετατοπίζονται κατά τα λεπτά της.
+const STOP_MAX_KM = 5, STOP_MINS = [10,15,20,30,45,60,90];
+const stops = [];
+const minsSelect = v => { const s = document.createElement('select');
+  s.innerHTML = STOP_MINS.map(m=>`<option value="${m}"${m===v?' selected':''}>${m} λεπ</option>`).join(''); return s; };
+function addStopRow(o = {}){
+  const row = document.createElement('div'); row.className = 'stop';
+  const inp = document.createElement('input'); inp.placeholder = 'π.χ. Μαρτίνο'; inp.autocomplete = 'off'; inp.value = o.q || '';
+  inp.setAttribute('aria-label', 'Τόπος στάσης');
+  const sel = minsSelect(STOP_MINS.includes(+o.min) ? +o.min : 30); sel.setAttribute('aria-label', 'Διάρκεια στάσης');
+  const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '✕'; x.setAttribute('aria-label', 'Αφαίρεση στάσης');
+  const off = document.createElement('div'); off.className = 'off'; off.hidden = true;
+  row.append(inp, sel, x, off);
+  $('stops').append(row);
+  const st = {inp, sel, row, off, snap:null};
+  if (o.lat != null && o.q) inp._place = {lat:+o.lat, lon:+o.lon, name:o.q};
+  stops.push(st);
+  autocomplete(inp, () => stopsChanged());
+  inp.addEventListener('change', () => { if (!inp._place) stopsChanged(); }); // γραμμένο κείμενο χωρίς πρόταση: geocode στο blur
+  sel.addEventListener('change', () => stopsChanged());
+  x.addEventListener('click', () => { row.remove(); stops.splice(stops.indexOf(st), 1); stopsChanged(); });
+  return st;
+}
+$('stops').querySelector('.add').addEventListener('click', () => { track('stop-row'); addStopRow().inp.focus(); });
+const stopsState = () => stops.map(st => ({q:st.inp.value.trim(), min:+st.sel.value,
+  ...(st.inp._place && st.inp._place.name === st.inp.value.trim() ? {lat:st.inp._place.lat, lon:st.inp._place.lon} : {})})).filter(o => o.q);
+const saveStops = () => { try { const s = JSON.parse(localStorage.getItem('kd') || '{}'); s.stops = stopsState(); localStorage.setItem('kd', JSON.stringify(s)); } catch(e){} };
+
+// Πλησιέστερη κορυφή της διαδρομής (η πρώτη, αν η διαδρομή περνά δύο φορές από το ίδιο σημείο).
+function snap(r, lat, lon){
+  const c = r.coords, total = r.dist[r.dist.length-1]; let bi = 0, bd = Infinity;
+  for (let i=0;i<c.length;i++){ const d = hav(c[i], [lon,lat]); if (d < bd - 1e-6){ bd = d; bi = i; } }
+  return {sec:r.time[bi], km:r.dist[bi]*r.km/total, lat:c[bi][1], lon:c[bi][0], d:bd};
+}
+// Βρίσκει τις συντεταγμένες κάθε στάσης (geocode αν δεν διαλέχτηκε πρόταση) και τις κουμπώνει στη διαδρομή r.
+// Επιστρέφει τις στάσεις που μετράνε, ταξινομημένες κατά τη σειρά της διαδρομής.
+async function resolveStops(r){
+  for (const st of stops){
+    const q = st.inp.value.trim(); st.snap = null; st.off.hidden = true;
+    if (!q) continue;
+    if (!(st.inp._place && st.inp._place.name === q)){
+      try { st.inp._place = await geocode(q); st.inp._place.name = q; }
+      catch(e){ st.off.textContent = 'Δεν βρέθηκε ο τόπος'; st.off.hidden = false; continue; }
+    }
+    if (!r) continue;
+    const sn = snap(r, st.inp._place.lat, st.inp._place.lon);
+    if (sn.d > STOP_MAX_KM){ st.off.textContent = `Εκτός διαδρομής (${Math.round(sn.d)} km μακριά) · δεν υπολογίζεται`; st.off.hidden = false; continue; }
+    st.snap = {...sn, min:+st.sel.value, name:q};
+  }
+  return stops.filter(st => st.snap).map(st => st.snap).sort((a,b) => a.sec - b.sec);
+}
+const stopSec = (list = S.stops) => list.reduce((t,s) => t + s.min*60, 0);
+// Το Open-Meteo δίνει ολόκληρες ημέρες: ξαναφέρνει πρόγνωση μόνο αν οι στάσεις περνούν σε νέα ημέρα.
+async function ensureWeather(depMs){
+  const end = new Date(depMs + (S.r.sec*(1+S.slow) + stopSec() + 7*3600)*1000);
+  if (ymd(end) <= S.wxTo) return;
+  if ((end - Date.now()) > 15.5*864e5) return; // πέρα από το όριο πρόγνωσης: τα σημεία δείχνουν «Δεν υπάρχει πρόγνωση»
+  const start = new Date(depMs - 5*3600e3);
+  S.wx = await weather(S.pts, start < new Date() ? new Date() : start, end); S.wxTo = ymd(end);
+}
+let stopsRun = 0;
+async function stopsChanged(){
+  saveStops();
+  const my = ++stopsRun, cur = S;
+  const list = await resolveStops(cur && cur.r);
+  if (my !== stopsRun || !cur || cur !== S) return;
+  S.stops = list;
+  try { await ensureWeather(S.cur); } catch(e){}
+  if (my === stopsRun && cur === S) render(S.cur);
+}
+try { (JSON.parse(localStorage.getItem('kd') || '{}').stops || []).forEach(o => addStopRow(o)); } catch(e){}
 
 function myLocation(){
   return new Promise((res, rej) => {
@@ -282,7 +371,8 @@ let S = null, run = 0;
 function evaluate(depMs){
   const k = 1 + S.slow;
   return S.pts.map((p,i) => {
-    const at = new Date(depMs + p.sec*k*1000);
+    const wait = S.stops.reduce((t,s) => s.sec < p.sec ? t + s.min*60 : t, 0); // μόνο στάσεις πριν από το σημείο
+    const at = new Date(depMs + (p.sec*k + wait)*1000);
     const w = pick(S.wx[i], Math.round(at.getTime()/1000));
     return {...p, at, w, a: w ? assess(w) : {lvl:0,tags:[]}};
   });
@@ -297,31 +387,38 @@ function render(depMs){
   const nb = rows.filter(r=>r.a.lvl===2).length, nw = rows.filter(r=>r.a.lvl===1).length;
   const risky = nb + nw, filt = risky > 0 && !S.showAll; // προεπιλογή: μόνο σημεία με ειδοποίηση (ο χάρτης δείχνει όλα)
   const worst = rows.reduce((m,r)=> r.a.lvl > (m?m.a.lvl:-1) ? r : m, null);
-  const durMin = Math.round(S.r.sec*(1+S.slow)/60), hrs = Math.floor(durMin/60), mins = durMin%60;
+  const durMin = Math.round(S.r.sec*(1+S.slow)/60), hrs = Math.floor(durMin/60), mins = durMin%60, stopMin = Math.round(stopSec()/60);
+  // στάσεις: ώρα άφιξης/αναχώρησης· μπαίνουν στη λίστα πριν από το πρώτο σημείο μετά από αυτές
+  const stRows = S.stops.map((s,j) => { const before = S.stops.slice(0,j).reduce((t,x)=>t+x.min*60,0);
+    const at = new Date(depMs + (s.sec*(1+S.slow) + before)*1000); return {...s, j, at, to:new Date(at.getTime()+s.min*60e3)}; });
+  const stopLi = s => `<li class="st" data-s="${s.j}"><div class="t">${hhmm(s.at)}<small>${Math.round(s.km)} km</small></div>
+        <div><div class="dot"></div></div><div class="body"><span class="nm">☕ ${esc(s.name)}</span> · ${s.min}λ · ${hhmm(s.at)}–${hhmm(s.to)}</div></li>`;
   const verdict = nb ? (nb===1 ? '1 σημείο με σοβαρό κίνδυνο' : `${nb} σημεία με σοβαρό κίνδυνο`)
     : nw ? (nw===1 ? '1 σημείο θέλει προσοχή' : `${nw} σημεία θέλουν προσοχή`) : 'Καθαρός δρόμος';
 
   // alternatives
   const alts = [-4,-2,0,2,4,6].map(h => { const t = depMs + h*3600e3; const rs = evaluate(t);
-    return {h, t, s:score(rs), miss: rs.some(r=>!r.w)}; })
+    return {h, t, s:score(rs), lv: Math.max(0, ...rs.filter(r=>r.w).map(r=>r.a.lvl)), miss: rs.some(r=>!r.w)}; })
     .filter(a => !a.miss && (a.h === 0 || a.t >= Date.now() - 60e3)); // όχι αναχωρήσεις στο παρελθόν
-  const minS = Math.min(...alts.map(a=>a.s));
+  const minS = Math.min(...alts.map(a=>a.s)), curS = alts.find(x=>x.h===0)?.s;
+  const isBest = a => a.s===minS && a.h!==0 && minS<curS; // καλύτερη από την τρέχουσα επιλογή· το χρώμα μένει απόλυτο (χειρότερο επίπεδο), όχι σχετικό
 
   $('out').innerHTML = `
     <div class="sum">
       <div class="big" style="color:${LVC[nb?2:nw?1:0]}">${esc(verdict)}</div>
       <div class="row"><span>${esc(S.a.name)} → ${esc(S.b.name)}</span><span>${Math.round(S.r.km)} km</span>
-        <span>~${hrs}ω ${pad(mins)}λ</span><span>Άφιξη ${hhmm(last.at)}</span>
+        <span>~${hrs}ω ${pad(mins)}λ${stopMin?` οδήγηση + ${stopMin>=60?Math.floor(stopMin/60)+'ω '+pad(stopMin%60)+'λ':stopMin+'λ'} στάσεις`:''}</span><span>Άφιξη ${hhmm(last.at)}</span>
         ${temps.length?`<span>${Math.round(Math.min(...temps))}° έως ${Math.round(Math.max(...temps))}°</span>`:''}</div>
-      ${alts.length>1?`<div class="altsh">Εναλλακτικές ώρες αναχώρησης <button type="button" class="info" aria-expanded="false" aria-label="Τι είναι ο βαθμός κινδύνου" title="${SCORE_HELP}">ⓘ</button></div><div class="hint" hidden>${SCORE_HELP}</div><div class="alts">${alts.map(a=>`<button type="button" data-t="${a.t}" class="${a.h===0?'cur':''}">
-        ${a.h===0?'Επιλογή':(a.h>0?'+':'')+a.h+'ω'} · ${hhmm(new Date(a.t))}
-        <span class="s">${a.s===0?'χωρίς ειδοποιήσεις':'βαθμός κινδύνου '+a.s}${a.s===minS&&a.h!==0&&minS<alts.find(x=>x.h===0)?.s?' · καλύτερη':''}</span></button>`).join('')}</div>`:''}
+      ${alts.length>1?`<div class="altsh">Εναλλακτικές ώρες αναχώρησης <button type="button" class="info" aria-expanded="false" aria-label="Τι είναι ο βαθμός κινδύνου" title="${SCORE_HELP}">ⓘ</button></div><div class="hint" hidden>${SCORE_HELP}</div><div class="alts">${alts.map(a=>`<button type="button" data-t="${a.t}" class="l${a.lv}${a.h===0?' cur':''}${isBest(a)?' best':''}" title="${esc(['χωρίς ειδοποιήσεις','θέλει προσοχή','σοβαρός κίνδυνος'][a.lv])}">
+        ${isBest(a)?'★ ':''}${a.h===0?'Επιλογή':(a.h>0?'+':'')+a.h+'ω'} · ${hhmm(new Date(a.t))}
+        <span class="s">${a.s===0?'χωρίς ειδοποιήσεις':'βαθμός κινδύνου '+a.s}${isBest(a)?' · καλύτερη':''}</span></button>`).join('')}</div>`:''}
     </div>
     ${risky && risky < rows.length ? `<div class="flt"><span>${filt ? `Εμφανίζονται μόνο τα σημεία με ειδοποίηση (${risky} από ${rows.length})` : `Όλα τα σημεία (${rows.length})`}</span>
       <button type="button" class="tog">${filt ? 'Εμφάνιση όλων' : 'Μόνο με ειδοποίηση'}</button></div>` : ''}
     <ol>${rows.map((r,i)=>{ const w=r.w;
-      if (filt && !r.a.lvl) return '';
-      return `<li data-i="${i}">
+      const sts = stRows.filter(s => s.sec < r.sec && (i===0 || s.sec >= rows[i-1].sec)).map(stopLi).join('');
+      if (filt && !r.a.lvl) return sts;
+      return sts + `<li data-i="${i}">
         <div class="t">${hhmm(r.at)}<small>${DAYS[r.at.getDay()]} · ${Math.round(r.km)} km</small></div>
         <div><div class="dot" style="background:${LVC[r.a.lvl]}"></div></div>
         <div class="body">
@@ -341,6 +438,9 @@ function render(depMs){
       .bindTooltip(`${hhmm(r.at)} · ${r.w?Math.round(r.w.temp)+'° '+(WMO[r.w.code]||''):'—'}`).addTo(layer);
     markers.push(m);
   });
+  stopMarkers.forEach(m=>layer.removeLayer(m));
+  stopMarkers = stRows.map(s => L.marker([s.lat,s.lon], {icon:L.divIcon({className:'stopico', html:'☕', iconSize:[22,22]})})
+    .bindTooltip(`${esc(s.name)} · ${s.min}λ · ${hhmm(s.at)}–${hhmm(s.to)}`).addTo(layer));
   if (worst && worst.a.lvl) markers[rows.indexOf(worst)].openTooltip();
 }
 
@@ -349,7 +449,32 @@ $('out').addEventListener('click', e => {
   const info = e.target.closest('.info'); if (info){ const h = info.parentElement.nextElementSibling;
     h.hidden = !h.hidden; info.setAttribute('aria-expanded', String(!h.hidden)); return; }
   const b = e.target.closest('.alts button'); if (b){ track('alt-departure'); depTouched = true; $('dep').value = (d=>ymd(d)+'T'+hhmm(d))(new Date(+b.dataset.t)); render(+b.dataset.t); return; }
+  const sl = e.target.closest('li.st'); if (sl){ const s = S.stops[+sl.dataset.s]; map.setView([s.lat,s.lon], 11); stopMarkers[+sl.dataset.s].openTooltip(); return; }
   const li = e.target.closest('li'); if (li){ const p = S.pts[+li.dataset.i]; map.setView([p.lat,p.lon], 11); markers.forEach(m=>m.closeTooltip()); markers[+li.dataset.i].openTooltip(); }
+});
+
+// Πάτημα στον χάρτη: στάση στο πλησιέστερο σημείο της διαδρομής.
+map.on('click', e => {
+  if (!S) return;
+  const sn = snap(S.r, e.latlng.lat, e.latlng.lng), box = document.createElement('div'); box.className = 'pp';
+  if (sn.d > STOP_MAX_KM){ box.textContent = `Εκτός διαδρομής (${Math.round(sn.d)} km μακριά). Πάτησε πιο κοντά στη γραμμή.`; }
+  else {
+    const t = document.createElement('b'); t.textContent = `Στάση εδώ · km ${Math.round(sn.km)}`;
+    const sel = minsSelect(30), add = document.createElement('button'); add.type = 'button'; add.textContent = 'Προσθήκη στάσης';
+    box.append(t, sel, add);
+    add.addEventListener('click', async () => {
+      map.closePopup(); track('stop-map');
+      const st = addStopRow({q:'km '+Math.round(sn.km), min:+sel.value, lat:sn.lat, lon:sn.lon});
+      stopsChanged();
+      try { // όνομα τόπου (ίδια λογική με names())
+        const j = await nominatim(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=14&accept-language=el&lat=${sn.lat}&lon=${sn.lon}`);
+        const ad = j.address || {}, admin = /^(Δημοτική Ενότητα|Δήμος|Κοινότητα|Περιφερειακή Ενότητα|Περιφέρεια)\s/;
+        const n = [ad.town, ad.village, ad.city, ad.suburb, ad.hamlet].find(x => x && !admin.test(x));
+        if (n && st.inp.value === 'km '+Math.round(sn.km)){ st.inp.value = n; st.inp._place = {lat:sn.lat, lon:sn.lon, name:n}; stopsChanged(); }
+      } catch(err){}
+    });
+  }
+  L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
 });
 
 async function names(myRun){
@@ -372,7 +497,7 @@ $('f').addEventListener('submit', async e => {
   e.preventDefault();
   const myRun = ++run, go = $('go');
   const v = {from:$('from').value.trim(), to:$('to').value.trim(), step:$('step').value, slow:$('slow').value};
-  try { localStorage.setItem('kd', JSON.stringify(v)); } catch(e){}
+  try { localStorage.setItem('kd', JSON.stringify({...v, stops:stopsState()})); } catch(e){}
   if (!depTouched) $('dep').value = nowVal();
   const dep = new Date($('dep').value);
   const msg = t => $('out').innerHTML = `<div class="msg">${esc(t)}</div>`;
@@ -390,13 +515,15 @@ $('f').addEventListener('submit', async e => {
     layer.clearLayers(); markers = [];
     const line = L.polyline(r.coords.map(c=>[c[1],c[0]]), {color:'#0b4f9c',weight:5,opacity:.85}).addTo(layer);
     map.fitBounds(line.getBounds(), {padding:[24,24]});
-    const end = new Date(dep.getTime() + (r.sec*(1+ +v.slow) + 7*3600)*1000);
+    const stList = await resolveStops(r); // geocode + κούμπωμα στη νέα διαδρομή
+    if (myRun !== run) return;
+    const end = new Date(dep.getTime() + (r.sec*(1+ +v.slow) + stopSec(stList) + 7*3600)*1000);
     const start = new Date(dep.getTime() - 5*3600e3);
     if ((end - Date.now()) > 15.5*864e5){ stage = 'too-far-ahead'; throw new Error('Η πρόγνωση φτάνει μέχρι ~16 ημέρες μπροστά.'); }
     msg('Λήψη πρόγνωσης για '+pts.length+' σημεία…');
     const wx = await weather(pts, start < new Date() ? new Date() : start, end);
     if (myRun !== run) return;
-    S = {a, b, r, pts, wx, slow:+v.slow};
+    S = {a, b, r, pts, wx, wxTo:ymd(end), slow:+v.slow, stops:stList};
     render(dep.getTime());
     names(myRun);
     track('route-ok');
