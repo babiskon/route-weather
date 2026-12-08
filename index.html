@@ -82,8 +82,9 @@ li:hover .body{border-color:var(--mute)}
 .stop .x{background:rgba(255,255,255,.15);color:#fff;font-size:18px;padding:0}
 .stop .off{grid-column:1/-1;font-size:12px;color:#ffd23f}
 li.st{cursor:pointer}
-li.st .body{background:transparent;border-style:dashed;padding:6px 12px}
-li.st .dot{background:var(--card);border-color:var(--sign);width:12px;height:12px}
+li.st .body{border-style:dashed}
+li.st .dot{border-color:var(--sign)}
+li.st .stay{font-size:13px;color:var(--mute);margin-bottom:2px}
 .stopico{font-size:18px;line-height:1;text-align:center;filter:drop-shadow(0 0 2px #fff)}
 .leaflet-popup-content .pp{display:grid;gap:6px;font:14px Commissioner,system-ui,sans-serif}
 .leaflet-popup-content .pp select,.leaflet-popup-content .pp button{height:36px;font-size:14px}
@@ -293,8 +294,16 @@ async function ensureWeather(depMs){
   const end = new Date(depMs + (S.r.sec*(1+S.slow) + stopSec() + 7*3600)*1000);
   if (ymd(end) <= S.wxTo) return;
   if ((end - Date.now()) > 15.5*864e5) return; // πέρα από το όριο πρόγνωσης: τα σημεία δείχνουν «Δεν υπάρχει πρόγνωση»
-  const start = new Date(depMs - 5*3600e3);
-  S.wx = await weather(S.pts, start < new Date() ? new Date() : start, end); S.wxTo = ymd(end);
+  const start = new Date(depMs - 5*3600e3), from = start < new Date() ? new Date() : start;
+  S.wx = await weather(S.pts, from, end); Object.assign(S, {wxTo:ymd(end), wxRange:[from,end], swx:new Map()});
+}
+// Πρόγνωση στο ίδιο το σημείο κάθε στάσης (ένα αίτημα για όσες λείπουν). Δεν μετράει στον βαθμό κινδύνου.
+const stopKey = s => s.lat.toFixed(4)+','+s.lon.toFixed(4);
+async function ensureStopWeather(){
+  const need = [...new Map(S.stops.filter(s => !S.swx.has(stopKey(s))).map(s => [stopKey(s), s])).values()];
+  if (!need.length) return;
+  const res = await weather(need, ...S.wxRange);
+  need.forEach((s,i) => S.swx.set(stopKey(s), res[i]));
 }
 let stopsRun = 0;
 async function stopsChanged(){
@@ -303,7 +312,7 @@ async function stopsChanged(){
   const list = await resolveStops(cur && cur.r);
   if (my !== stopsRun || !cur || cur !== S) return;
   S.stops = list;
-  try { await ensureWeather(S.cur); } catch(e){}
+  try { await ensureWeather(S.cur); await ensureStopWeather(); } catch(e){}
   if (my === stopsRun && cur === S) render(S.cur);
 }
 try { (JSON.parse(localStorage.getItem('kd') || '{}').stops || []).forEach(o => addStopRow(o)); } catch(e){}
@@ -378,6 +387,11 @@ function evaluate(depMs){
   });
 }
 const SCORE_HELP = 'Βαθμός κινδύνου: +1 για κάθε σημείο που θέλει προσοχή, +4 για κάθε σημείο με σοβαρό κίνδυνο. Όσο μικρότερος, τόσο καλύτερα.';
+const wxHtml = (w, a) => w ? `<div class="cond">${esc(WMO[w.code]||'—')} · αίσθηση ${Math.round(w.feels)}°</div>
+          <div class="meta"><span>Βροχή ${w.pp}% · ${w.precip.toFixed(1)} mm</span><span>Άνεμος ${Math.round(w.wind)} (ριπές ${Math.round(w.gust)}) km/h</span>
+            ${w.vis!=null?`<span>Ορατότητα ${w.vis>=10000?'10+ km':(w.vis/1000).toFixed(1)+' km'}</span>`:''}<span>Υψόμετρο ${Math.round(w.elev)} m</span></div>
+          ${a.tags.length?`<div class="tags">${a.tags.map(([l,t])=>`<span class="tag ${LV[l]}">${esc(t)}</span>`).join('')}</div>`:''}`
+  : `<div class="cond">Δεν υπάρχει πρόγνωση για αυτή την ώρα</div>`;
 const score = rows => rows.reduce((s,r)=> s + (r.w ? [0,1,4][r.a.lvl] : 0), 0);
 
 function render(depMs){
@@ -390,9 +404,18 @@ function render(depMs){
   const durMin = Math.round(S.r.sec*(1+S.slow)/60), hrs = Math.floor(durMin/60), mins = durMin%60, stopMin = Math.round(stopSec()/60);
   // στάσεις: ώρα άφιξης/αναχώρησης· μπαίνουν στη λίστα πριν από το πρώτο σημείο μετά από αυτές
   const stRows = S.stops.map((s,j) => { const before = S.stops.slice(0,j).reduce((t,x)=>t+x.min*60,0);
-    const at = new Date(depMs + (s.sec*(1+S.slow) + before)*1000); return {...s, j, at, to:new Date(at.getTime()+s.min*60e3)}; });
-  const stopLi = s => `<li class="st" data-s="${s.j}"><div class="t">${hhmm(s.at)}<small>${Math.round(s.km)} km</small></div>
-        <div><div class="dot"></div></div><div class="body"><span class="nm">☕ ${esc(s.name)}</span> · ${s.min}λ · ${hhmm(s.at)}–${hhmm(s.to)}</div></li>`;
+    const at = new Date(depMs + (s.sec*(1+S.slow) + before)*1000), to = new Date(at.getTime()+s.min*60e3);
+    // χειρότερη ώρα όσο κρατά η στάση: άφιξη, κάθε ώρα μετά, αναχώρηση
+    const sw = S.swx.get(stopKey(s)); let w = null, a = {lvl:0,tags:[]}, wAt = at;
+    if (sw) for (const t of [...Array(Math.floor(s.min/60)+1).keys()].map(h => at.getTime()+h*3600e3).concat(to.getTime())){
+      const x = pick(sw, Math.round(t/1000)); if (!x) continue; const ax = assess(x);
+      if (!w || ax.lvl > a.lvl){ w = x; a = ax; wAt = new Date(t); } }
+    return {...s, j, at, to, w, a, wAt}; });
+  const stopLi = s => `<li class="st" data-s="${s.j}"><div class="t">${hhmm(s.at)}<small>${DAYS[s.at.getDay()]} · ${Math.round(s.km)} km</small></div>
+        <div><div class="dot" style="background:${LVC[s.a.lvl]}"></div></div><div class="body">
+          <div class="top"><span class="nm">☕ ${esc(s.name)}</span>${s.w?`<span class="tmp">${Math.round(s.w.temp)}°</span>`:''}</div>
+          <div class="stay">Στάση ${s.min}λ · ${hhmm(s.at)}–${hhmm(s.to)}${s.w && s.wAt - s.at >= 30*60e3 ? ` · χειρότερη ώρα ${hhmm(s.wAt)}` : ''}</div>
+          ${wxHtml(s.w, s.a)}</div></li>`;
   const verdict = nb ? (nb===1 ? '1 σημείο με σοβαρό κίνδυνο' : `${nb} σημεία με σοβαρό κίνδυνο`)
     : nw ? (nw===1 ? '1 σημείο θέλει προσοχή' : `${nw} σημεία θέλουν προσοχή`) : 'Καθαρός δρόμος';
 
@@ -424,11 +447,7 @@ function render(depMs){
         <div class="body">
           <div class="top"><span class="nm" id="nm${i}">${esc(r.name || (i===0?S.a.name:i===rows.length-1?S.b.name:r.name===''?'km '+Math.round(r.km):'…'))}</span>
             ${w?`<span class="tmp">${Math.round(w.temp)}°</span>`:''}</div>
-          ${w?`<div class="cond">${esc(WMO[w.code]||'—')} · αίσθηση ${Math.round(w.feels)}°</div>
-          <div class="meta"><span>Βροχή ${w.pp}% · ${w.precip.toFixed(1)} mm</span><span>Άνεμος ${Math.round(w.wind)} (ριπές ${Math.round(w.gust)}) km/h</span>
-            ${w.vis!=null?`<span>Ορατότητα ${w.vis>=10000?'10+ km':(w.vis/1000).toFixed(1)+' km'}</span>`:''}<span>Υψόμετρο ${Math.round(w.elev)} m</span></div>
-          ${r.a.tags.length?`<div class="tags">${r.a.tags.map(([l,t])=>`<span class="tag ${LV[l]}">${esc(t)}</span>`).join('')}</div>`:''}`
-          :`<div class="cond">Δεν υπάρχει πρόγνωση για αυτή την ώρα</div>`}
+          ${wxHtml(w, r.a)}
         </div></li>`; }).join('')}</ol>`;
 
   // map markers
@@ -440,7 +459,7 @@ function render(depMs){
   });
   stopMarkers.forEach(m=>layer.removeLayer(m));
   stopMarkers = stRows.map(s => L.marker([s.lat,s.lon], {icon:L.divIcon({className:'stopico', html:'☕', iconSize:[22,22]})})
-    .bindTooltip(`${esc(s.name)} · ${s.min}λ · ${hhmm(s.at)}–${hhmm(s.to)}`).addTo(layer));
+    .bindTooltip(`${esc(s.name)} · ${s.min}λ · ${hhmm(s.at)}–${hhmm(s.to)}${s.w?` · ${Math.round(s.w.temp)}° ${WMO[s.w.code]||''}`:''}`).addTo(layer));
   if (worst && worst.a.lvl) markers[rows.indexOf(worst)].openTooltip();
 }
 
@@ -523,7 +542,10 @@ $('f').addEventListener('submit', async e => {
     msg('Λήψη πρόγνωσης για '+pts.length+' σημεία…');
     const wx = await weather(pts, start < new Date() ? new Date() : start, end);
     if (myRun !== run) return;
-    S = {a, b, r, pts, wx, wxTo:ymd(end), slow:+v.slow, stops:stList};
+    const from = start < new Date() ? new Date() : start;
+    S = {a, b, r, pts, wx, wxTo:ymd(end), wxRange:[from,end], swx:new Map(), slow:+v.slow, stops:stList};
+    try { await ensureStopWeather(); } catch(e){} // χωρίς πρόγνωση στάσης η διαδρομή εμφανίζεται κανονικά
+    if (myRun !== run) return;
     render(dep.getTime());
     names(myRun);
     track('route-ok');
